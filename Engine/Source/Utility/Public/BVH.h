@@ -50,7 +50,14 @@ private:
 	TMap<UPrimitiveComponent*, int64> PrimIndexMap; // 포인터→인덱스
 
 	int64 BuildRecursive(int64* IndexPtr, int64 Count);
-	bool RayIntersectsAABB(const FRay& Ray, const FAABB& Box) const;
+
+	struct FRayCached
+	{
+		float Origin[3];
+		float InvDir[3];
+	};
+
+	bool RayIntersectsAABB(const FRayCached& Ray, const FAABB& Box) const;
 
 	// 바텀업 리핏
 	void RefitNode(int64 NodeIndex);

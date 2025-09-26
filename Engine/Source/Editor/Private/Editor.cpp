@@ -600,6 +600,16 @@ UPrimitiveComponent* UEditor::PickPrimitiveUsingBVH(UCamera* InCamera, const FRa
 	TArray<UPrimitiveComponent*> Candidate;
 	SBVH.QueryRay(WorldRay, Candidate);
 
+	if (Candidate.empty())
+	{
+		if (OutDistance)
+		{
+			*OutDistance = -1.0f;
+		}
+
+		return nullptr;
+	}
+
 	float DummyDistance = -1.0f;
 	float* DistancePtr = OutDistance ? OutDistance : &DummyDistance;
 

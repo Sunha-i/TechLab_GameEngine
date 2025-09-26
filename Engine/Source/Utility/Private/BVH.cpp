@@ -133,22 +133,17 @@ int64 FBVH::BuildRecursive(int64* IndexPtr, int64 Count)
 	return NodeIndex;
 }
 
-bool FBVH::RayIntersectsAABB(const FRay& Ray, const FAABB& Box) const
+bool FBVH::RayIntersectsAABB(const FRayCached& Cached, const FAABB& Box) const
 {
-	// 슬랩 방식 Ray-AABB 교차 테스트
 	float TMin = 0.f, TMax = std::numeric_limits<float>::max();
-
-	const float OriginArr[3] = { Ray.Origin.X, Ray.Origin.Y, Ray.Origin.Z };
-	const float DirArr[3] = { Ray.Direction.X, Ray.Direction.Y, Ray.Direction.Z };
-	const float BoxMinArr[3] = { Box.Min.X, Box.Min.Y, Box.Min.Z };
-	const float BoxMaxArr[3] = { Box.Max.X, Box.Max.Y, Box.Max.Z };
+	const float BMin[3] = { Box.Min.X, Box.Min.Y, Box.Min.Z };
+	const float BMax[3] = { Box.Max.X, Box.Max.Y, Box.Max.Z };
 
 	for (int I = 0; I < 3; ++I)
 	{
-		const float D = DirArr[I];
-		const float InvD = (fabsf(D) > 1e-8f) ? 1.0f / D : std::numeric_limits<float>::infinity();
-		float T0 = (BoxMinArr[I] - OriginArr[I]) * InvD;
-		float T1 = (BoxMaxArr[I] - OriginArr[I]) * InvD;
+		const float InvD = Cached.InvDir[I];
+		float T0 = (BMin[I] - Cached.Origin[I]) * InvD;
+		float T1 = (BMax[I] - Cached.Origin[I]) * InvD;
 		if (T0 > T1) std::swap(T0, T1);
 		TMin = std::max(TMin, T0);
 		TMax = std::min(TMax, T1);
@@ -159,9 +154,16 @@ bool FBVH::RayIntersectsAABB(const FRay& Ray, const FAABB& Box) const
 
 void FBVH::QueryRay(const FRay& Ray, TArray<UPrimitiveComponent*>& OutCandidates) const
 {
-	// 루트부터 DFS로 순회하며 후보 프리미티브만 수집
 	OutCandidates.clear();
 	if (Nodes.empty()) return;
+
+	FRayCached Cached{
+		{ Ray.Origin.X, Ray.Origin.Y, Ray.Origin.Z },
+		{ 0, 0, 0 }
+	};
+	Cached.InvDir[0] = (fabsf(Ray.Direction.X) > 1e-8f) ? 1.0f / Ray.Direction.X : std::numeric_limits<float>::infinity();
+	Cached.InvDir[1] = (fabsf(Ray.Direction.Y) > 1e-8f) ? 1.0f / Ray.Direction.Y : std::numeric_limits<float>::infinity();
+	Cached.InvDir[2] = (fabsf(Ray.Direction.Z) > 1e-8f) ? 1.0f / Ray.Direction.Z : std::numeric_limits<float>::infinity();
 
 	int64 Stack[128];
 	int64 StackPtr = 0;
@@ -171,7 +173,7 @@ void FBVH::QueryRay(const FRay& Ray, TArray<UPrimitiveComponent*>& OutCandidates
 	{
 		const int64 NodeIdx = Stack[--StackPtr];
 		const FNode& NodeRef = Nodes[NodeIdx];
-		if (!RayIntersectsAABB(Ray, NodeRef.Bounds)) continue;
+		if (!RayIntersectsAABB(Cached, NodeRef.Bounds)) continue;
 
 		if (NodeRef.IsLeaf())
 		{
@@ -183,8 +185,8 @@ void FBVH::QueryRay(const FRay& Ray, TArray<UPrimitiveComponent*>& OutCandidates
 		}
 		else
 		{
-			if (NodeRef.Left >= 0)  Stack[StackPtr++] = NodeRef.Left;
-			if (NodeRef.Right >= 0)  Stack[StackPtr++] = NodeRef.Right;
+			if (NodeRef.Left >= 0) Stack[StackPtr++] = NodeRef.Left;
+			if (NodeRef.Right >= 0) Stack[StackPtr++] = NodeRef.Right;
 		}
 	}
 }
