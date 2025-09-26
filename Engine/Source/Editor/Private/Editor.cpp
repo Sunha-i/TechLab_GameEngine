@@ -13,11 +13,11 @@
 #include "Manager/Input/Public/InputManager.h"
 #include "Manager/Config/Public/ConfigManager.h"
 #include "Manager/Time/Public/TimeManager.h"
-#include "Render/Renderer/Public/Renderer.h"
 #include "Component/Public/PrimitiveComponent.h"
 #include "Level/Public/Level.h"
 #include "Global/Quaternion.h"
 #include "Utility/Public/ScopeCycleCounter.h"
+#include "Utility/Public/BVH.h"
 
 UEditor::UEditor()
 {
@@ -486,8 +486,34 @@ void UEditor::ProcessMouseInput(ULevel* InLevel)
 
 			if (ULevelManager::GetInstance().GetCurrentLevel()->GetShowFlags() & EEngineShowFlags::SF_Primitives)
 			{
-				TArray<UPrimitiveComponent*> Candidate = FindCandidatePrimitives(InLevel);
-				UPrimitiveComponent* PrimitiveCollided = ObjectPicker.PickPrimitive(CurrentCamera, WorldRay, Candidate, &ActorDistance);
+				// 1) 레벨의 primitive 목록 가져오기
+				const TArray<TObjectPtr<UPrimitiveComponent>>& LevelPrims = InLevel->GetLevelPrimitiveComponents();
+
+				// 2) 정적 캐시된 BVH를 유지 (프리미티브 개수 변하면 재빌드)
+				static FBVH sBVH;
+				static size_t sLastCount = 0;
+
+				if (sLastCount != LevelPrims.size())
+				{
+					TArray<UPrimitiveComponent*> RawPrims;
+					RawPrims.reserve(LevelPrims.size());
+					for (auto& Prim : LevelPrims) { RawPrims.push_back(Prim); }
+					sBVH.Build(RawPrims);
+					sLastCount = LevelPrims.size();
+				}
+				else
+				{
+					// 개수 동일: 바운딩만 최신화
+					sBVH.Refit();
+				}
+
+				// 3) BVH로 후보 질의
+				TArray<UPrimitiveComponent*> Candidate;
+				sBVH.QueryRay(WorldRay, Candidate);
+
+				// 4) 기존 Picker는 후보에 대해서만 정밀 검사
+				UPrimitiveComponent* PrimitiveCollided =
+					ObjectPicker.PickPrimitive(CurrentCamera, WorldRay, Candidate, &ActorDistance);
 				ActorPicked = PrimitiveCollided ? PrimitiveCollided->GetOwner() : nullptr;
 			}
 
