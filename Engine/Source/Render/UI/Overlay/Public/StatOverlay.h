@@ -6,9 +6,10 @@
 enum class EStatType : uint8
 {
 	None = 0,
-	FPS = 1 << 0,      // 1
-	Memory = 1 << 1,   // 2
-	All = FPS | Memory // 3
+	FPS = 1 << 0,                // 1
+	Memory = 1 << 1,             // 2
+	Picking = 1 << 2,            // 3
+	All = FPS | Memory | Picking // 4
 };
 
 UCLASS()
@@ -29,11 +30,13 @@ public:
 	// Stat control methods
 	void ShowFPS(bool bShow) { bShow ? EnableStat(EStatType::FPS) : DisableStat(EStatType::FPS); }
 	void ShowMemory(bool bShow) { bShow ? EnableStat(EStatType::Memory) : DisableStat(EStatType::Memory); }
+	void ShowPicking(bool bShow) { bShow ? EnableStat(EStatType::Picking) : DisableStat(EStatType::Picking); }
 	void ShowAll(bool bShow) { SetStatType(bShow ? EStatType::All : EStatType::None); }
 
 private:
 	void RenderFPS();
 	void RenderMemory();
+	void RenderPicking();
 	void RenderText(const FString& Text, float X, float Y, float R, float G, float B);
 
 	// FPS Stats
