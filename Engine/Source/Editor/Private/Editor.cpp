@@ -486,35 +486,11 @@ void UEditor::ProcessMouseInput(ULevel* InLevel)
 
 			if (ULevelManager::GetInstance().GetCurrentLevel()->GetShowFlags() & EEngineShowFlags::SF_Primitives)
 			{
-				// 1) 레벨의 primitive 목록 가져오기
-				const TArray<TObjectPtr<UPrimitiveComponent>>& LevelPrims = InLevel->GetLevelPrimitiveComponents();
-
-				// 2) 정적 캐시된 BVH를 유지 (프리미티브 개수 변하면 재빌드)
-				static FBVH sBVH;
-				static size_t sLastCount = 0;
-
-				if (sLastCount != LevelPrims.size())
+				// BVH 사용 피킹
+				if (UPrimitiveComponent* HitPrim = PickPrimitiveUsingBVH(CurrentCamera, WorldRay, InLevel, &ActorDistance))
 				{
-					TArray<UPrimitiveComponent*> RawPrims;
-					RawPrims.reserve(LevelPrims.size());
-					for (auto& Prim : LevelPrims) { RawPrims.push_back(Prim); }
-					sBVH.Build(RawPrims);
-					sLastCount = LevelPrims.size();
+					ActorPicked = HitPrim->GetOwner();
 				}
-				else
-				{
-					// 개수 동일: 바운딩만 최신화
-					sBVH.Refit();
-				}
-
-				// 3) BVH로 후보 질의
-				TArray<UPrimitiveComponent*> Candidate;
-				sBVH.QueryRay(WorldRay, Candidate);
-
-				// 4) 기존 Picker는 후보에 대해서만 정밀 검사
-				UPrimitiveComponent* PrimitiveCollided =
-					ObjectPicker.PickPrimitive(CurrentCamera, WorldRay, Candidate, &ActorDistance);
-				ActorPicked = PrimitiveCollided ? PrimitiveCollided->GetOwner() : nullptr;
 			}
 
 			// 퍼포먼스 측정 종료 및 시간, 카운트 누적 -> RAII 객체 소멸 시점에 자동으로 처리
@@ -559,6 +535,41 @@ TArray<UPrimitiveComponent*> UEditor::FindCandidatePrimitives(ULevel* InLevel)
 		}
 	}
 	return Candidate;
+}
+
+UPrimitiveComponent* UEditor::PickPrimitiveUsingBVH(UCamera* InCamera, const FRay& WorldRay, ULevel* InLevel, float* OutDistance)
+{
+	const TArray<TObjectPtr<UPrimitiveComponent>>& LevelPrims = InLevel->GetLevelPrimitiveComponents();
+
+	// 정적 캐시된 BVH와 개수 캐시
+	static FBVH SBVH;
+	static size_t SLastCount = 0;
+
+	if (SLastCount != LevelPrims.size())
+	{
+		// Build은 아직 raw 포인터 배열을 받으므로 변환
+		TArray<UPrimitiveComponent*> RawPrims;
+		RawPrims.reserve(LevelPrims.size());
+		for (auto& Prim : LevelPrims) { RawPrims.push_back(Prim); }
+
+		SBVH.Build(RawPrims);
+		SLastCount = LevelPrims.size();
+	}
+	else
+	{
+		// 개수 동일 시 AABB 최신화
+		SBVH.Refit();
+	}
+
+	// BVH 후보 질의
+	TArray<UPrimitiveComponent*> Candidate;
+	SBVH.QueryRay(WorldRay, Candidate);
+
+	// 기존 정밀 검사 재사용
+	float DummyDistance = -1.0f;
+	float* DistancePtr = OutDistance ? OutDistance : &DummyDistance;
+
+	return ObjectPicker.PickPrimitive(InCamera, WorldRay, Candidate, DistancePtr);
 }
 
 FVector UEditor::GetGizmoDragLocation(UCamera* InActiveCamera, FRay& WorldRay)

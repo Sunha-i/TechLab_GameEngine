@@ -50,6 +50,9 @@ private:
 	void ProcessMouseInput(ULevel* InLevel);
 	TArray<UPrimitiveComponent*> FindCandidatePrimitives(ULevel* InLevel);
 
+	// BVH를 사용해 피킹 후보를 모으고 최종 Primitive를 반환
+	UPrimitiveComponent* PickPrimitiveUsingBVH(UCamera* InCamera, const FRay& WorldRay, ULevel* InLevel, float* OutDistance);
+
 	// 모든 기즈모 드래그 함수가 ActiveCamera를 받도록 통일
 	FVector GetGizmoDragLocation(UCamera* InActiveCamera, FRay& WorldRay);
 	FVector GetGizmoDragRotation(UCamera* InActiveCamera, FRay& WorldRay);
