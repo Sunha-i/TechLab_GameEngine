@@ -1,0 +1,49 @@
+#pragma once
+
+class FWindowsPlatformTime
+{
+public:
+	static double GSecondsPerCycle; // 0
+	static bool bInitialized;       // false
+
+	static void   InitTiming();
+	static float  GetSecondsPerCycle();
+	static uint64 GetFrequency();
+	static double ToMilliseconds(uint64 CycleDiff);
+	static uint64 Cycles64();
+};
+
+struct TStatId
+{
+	// 식별용 포인터 (주소값으로 구분)
+	const void* Id = nullptr;
+	FName Name = FName::GetNone();
+
+	TStatId() = default;
+	TStatId(const void* InId, FName InName) : Id(InId), Name(InName) {}
+};
+
+
+/*---------------------------------*
+ * 공용 태그 정의 및 StatId 생성 함수 *
+ *---------------------------------*/
+
+extern char GStat_Picking_Tag;
+TStatId GetPickingStatId();
+
+/*---------------------------------*/
+
+typedef FWindowsPlatformTime FPlatformTime;
+
+class FScopeCycleCounter
+{
+public:
+	FScopeCycleCounter(TStatId StatId);
+	~FScopeCycleCounter();
+
+	uint64 Finish();
+
+private:
+	uint64 StartCycles;
+	TStatId UsedStatId;
+};

@@ -4,6 +4,7 @@
 #include "Manager/Time/Public/TimeManager.h"
 #include "Global/Memory.h"
 #include "Render/Renderer/Public/Renderer.h"
+#include "Utility/Public/ThreadStats.h"
 
 IMPLEMENT_SINGLETON_CLASS_BASE(UStatOverlay)
 
@@ -28,6 +29,11 @@ void UStatOverlay::Initialize()
 			L"en-us",
 			&TextFormat
 		);
+
+		if (TextFormat)
+		{
+			TextFormat->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+		}
 	}
 	CreateRenderTarget();
 }
@@ -62,6 +68,7 @@ void UStatOverlay::Render()
 
 	if (IsStatEnabled(EStatType::FPS))		{ RenderFPS(); }
 	if (IsStatEnabled(EStatType::Memory))	{ RenderMemory(); }
+	if (IsStatEnabled(EStatType::Picking))  { RenderPicking(); }
 
 	D2DRenderTarget->EndDraw();
 }
@@ -130,19 +137,41 @@ void UStatOverlay::RenderMemory()
 	RenderText(MemoryText, OverlayX, OverlayY + OffsetY, 1.0f, 1.0f, 0.0f);
 }
 
+void UStatOverlay::RenderPicking()
+{
+	const TStatId StatId = GetPickingStatId();
+
+	const double LastMs = FThreadStats::GetLastMilliseconds(StatId);
+	const double TotalMs = FThreadStats::GetTotalMilliseconds(StatId); // 추가한 API
+	const uint32 Count = FThreadStats::GetCount(StatId);
+
+	float OffsetY = 0.0f;
+	if (IsStatEnabled(EStatType::FPS))    OffsetY += 20.0f;
+	if (IsStatEnabled(EStatType::Memory)) OffsetY += 20.0f;
+
+	char buf[128];
+	sprintf_s(buf, sizeof(buf), "Picking Time %.f ms : Num Attempts %u : Accumulated Time %.f ms",
+		LastMs, Count, TotalMs);
+	RenderText(buf, OverlayX, OverlayY + OffsetY, 0.5f, 0.75f, 1.0f);
+}
+
 void UStatOverlay::RenderText(const FString& Text, float X, float Y, float R, float G, float B)
 {
 	if (!D2DRenderTarget || !TextBrush || !TextFormat) return;
 
 	TextBrush->SetColor(D2D1::ColorF(R, G, B));
-	std::wstring wText = ToWString(Text);
+	std::wstring WText = ToWString(Text);
 
-	D2D1_RECT_F layoutRect = D2D1::RectF(X, Y, X + 400.0f, Y + 20.0f);
+	const D2D1_SIZE_F RtSize = D2DRenderTarget->GetSize();
+	// Use (rt width - margin) so the line stays single-line without wrapping
+	const float Right = std::max(X + 1.0f, RtSize.width - 10.0f);
+
+	D2D1_RECT_F LayoutRect = D2D1::RectF(X, Y, Right, Y + 20.0f);
 	D2DRenderTarget->DrawText(
-		wText.c_str(),
-		static_cast<UINT32>(wText.length()),
+		WText.c_str(),
+		static_cast<UINT32>(WText.length()),
 		TextFormat,
-		&layoutRect,
+		&LayoutRect,
 		TextBrush
 	);
 }

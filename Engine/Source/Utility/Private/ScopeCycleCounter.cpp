@@ -1,0 +1,83 @@
+#include "pch.h"
+#include "Utility/Public/ScopeCycleCounter.h"	
+#include "Utility/Public/ThreadStats.h" // FThreadStats, EStatOperation
+
+// 정적 멤버 정의
+double FWindowsPlatformTime::GSecondsPerCycle = 0.0;
+bool   FWindowsPlatformTime::bInitialized = false;
+
+void FWindowsPlatformTime::InitTiming()
+{
+	if (!bInitialized)
+	{
+		bInitialized = true;
+
+		double Frequency = static_cast<double>(GetFrequency());
+		if (Frequency <= 0.0)
+		{
+			Frequency = 1.0;
+		}
+
+		GSecondsPerCycle = 1.0 / Frequency;
+	}
+}
+
+float FWindowsPlatformTime::GetSecondsPerCycle()
+{
+	if (!bInitialized)
+	{
+		InitTiming();
+	}
+	return static_cast<float>(GSecondsPerCycle);
+}
+
+uint64 FWindowsPlatformTime::GetFrequency()
+{
+	LARGE_INTEGER Frequency;
+	QueryPerformanceFrequency(&Frequency);
+	return Frequency.QuadPart;
+}
+
+double FWindowsPlatformTime::ToMilliseconds(uint64 CycleDiff)
+{
+	const double Ms = static_cast<double>(CycleDiff)
+		* GetSecondsPerCycle()
+		* 1000.0;
+	return Ms;
+}
+
+uint64 FWindowsPlatformTime::Cycles64()
+{
+	LARGE_INTEGER CycleCount;
+	QueryPerformanceCounter(&CycleCount);
+	return static_cast<uint64>(CycleCount.QuadPart);
+}
+
+char GStat_Picking_Tag = 0;
+
+TStatId GetPickingStatId()
+{
+	return TStatId(&GStat_Picking_Tag, FName("Picking"));
+}
+
+// FScopeCycleCounter
+FScopeCycleCounter::FScopeCycleCounter(TStatId StatId)
+	: StartCycles(FPlatformTime::Cycles64())
+	, UsedStatId(StatId)
+{
+}
+
+FScopeCycleCounter::~FScopeCycleCounter()
+{
+	Finish();
+}
+
+uint64 FScopeCycleCounter::Finish()
+{
+	const uint64 EndCycles = FPlatformTime::Cycles64();
+	const uint64 CycleDiff = EndCycles - StartCycles;
+
+	FThreadStats::AddMessage(UsedStatId, EStatOperation::Add, CycleDiff);
+
+	return CycleDiff;
+}

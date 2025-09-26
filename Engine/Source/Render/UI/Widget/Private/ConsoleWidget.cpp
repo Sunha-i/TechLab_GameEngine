@@ -488,6 +488,11 @@ void UConsoleWidget::HandleStatCommand(const FString& StatCommand)
 		StatOverlay.ShowMemory(true);
 		AddLog(ELogType::Success, "Memory overlay enabled");
 	}
+	else if (StatCommand == "picking")
+	{
+		StatOverlay.ShowPicking(true);
+		AddLog(ELogType::Success, "Picking overlay enabled");
+	}
 	else if (StatCommand == "none")
 	{
 		StatOverlay.ShowAll(false);

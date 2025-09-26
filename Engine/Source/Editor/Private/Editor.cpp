@@ -17,6 +17,7 @@
 #include "Component/Public/PrimitiveComponent.h"
 #include "Level/Public/Level.h"
 #include "Global/Quaternion.h"
+#include "Utility/Public/ScopeCycleCounter.h"
 
 UEditor::UEditor()
 {
@@ -480,12 +481,17 @@ void UEditor::ProcessMouseInput(ULevel* InLevel)
 
 		if (!ImGui::GetIO().WantCaptureMouse && InputManager.IsKeyPressed(EKeyInput::MouseLeft))
 		{
+			// 퍼포먼스 측정용 카운터 시작
+			FScopeCycleCounter PickCounter(GetPickingStatId());
+
 			if (ULevelManager::GetInstance().GetCurrentLevel()->GetShowFlags() & EEngineShowFlags::SF_Primitives)
 			{
 				TArray<UPrimitiveComponent*> Candidate = FindCandidatePrimitives(InLevel);
 				UPrimitiveComponent* PrimitiveCollided = ObjectPicker.PickPrimitive(CurrentCamera, WorldRay, Candidate, &ActorDistance);
 				ActorPicked = PrimitiveCollided ? PrimitiveCollided->GetOwner() : nullptr;
 			}
+
+			// 퍼포먼스 측정 종료 및 시간, 카운트 누적 -> RAII 객체 소멸 시점에 자동으로 처리
 		}
 
 		if (Gizmo.GetGizmoDirection() == EGizmoDirection::None)
