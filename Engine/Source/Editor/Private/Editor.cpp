@@ -392,6 +392,22 @@ void UEditor::UpdateLayout()
 	if (UInputManager::GetInstance().IsKeyReleased(EKeyInput::MouseLeft)) { DraggedSplitter = nullptr; }
 }
 
+void UEditor::MarkActorPrimitivesDirty(AActor* InActor)
+{
+	if (!InActor)
+	{
+		return;
+	}
+
+	for (auto& C : InActor->GetOwnedComponents())
+	{
+		if (auto P = Cast<UPrimitiveComponent>(C))
+		{
+			PendingDirtyPrims.push_back(P);
+		}
+	}
+}
+
 void UEditor::ProcessMouseInput(ULevel* InLevel)
 {
 	// 선택된 뷰포트의 정보들을 가져옵니다.
@@ -440,6 +456,12 @@ void UEditor::ProcessMouseInput(ULevel* InLevel)
 	}
 	if (InputManager.IsKeyReleased(EKeyInput::MouseLeft))
 	{
+		if (Gizmo.IsDragging() && Gizmo.GetSelectedActor())
+		{
+			// 드래그 끝나면 선택 액터의 프리미티브를 더티 큐에 등록
+			MarkActorPrimitivesDirty(Gizmo.GetSelectedActor());
+		}
+
 		Gizmo.EndDrag();
 		// 드래그가 끝나면 선택된 뷰포트를 비활성화 합니다.
 		InteractionViewport = nullptr;
@@ -541,31 +563,43 @@ UPrimitiveComponent* UEditor::PickPrimitiveUsingBVH(UCamera* InCamera, const FRa
 {
 	const TArray<TObjectPtr<UPrimitiveComponent>>& LevelPrims = InLevel->GetLevelPrimitiveComponents();
 
-	// 정적 캐시된 BVH와 개수 캐시
 	static FBVH SBVH;
 	static size_t SLastCount = 0;
+	static int sRefitTick = 0;
 
 	if (SLastCount != LevelPrims.size())
 	{
-		// Build은 아직 raw 포인터 배열을 받으므로 변환
 		TArray<UPrimitiveComponent*> RawPrims;
 		RawPrims.reserve(LevelPrims.size());
 		for (auto& Prim : LevelPrims) { RawPrims.push_back(Prim); }
 
 		SBVH.Build(RawPrims);
 		SLastCount = LevelPrims.size();
+
+		// 빌드 후 더티 큐 초기화
+		PendingDirtyPrims.clear();
 	}
 	else
 	{
-		// 개수 동일 시 AABB 최신화
-		SBVH.Refit();
+		// 더티가 있으면 부분 리핏, 없으면 주기적으로 전체 리핏(예: 60픽마다 한번)
+		if (!PendingDirtyPrims.empty())
+		{
+			SBVH.RefitDirtyByPrims(PendingDirtyPrims);
+			PendingDirtyPrims.clear();
+			sRefitTick = 0; // 부분 리핏 후 카운터 리셋
+		}
+		else
+		{
+			if ((++sRefitTick % 60) == 0)
+			{
+				SBVH.Refit();
+			}
+		}
 	}
 
-	// BVH 후보 질의
 	TArray<UPrimitiveComponent*> Candidate;
 	SBVH.QueryRay(WorldRay, Candidate);
 
-	// 기존 정밀 검사 재사용
 	float DummyDistance = -1.0f;
 	float* DistancePtr = OutDistance ? OutDistance : &DummyDistance;
 

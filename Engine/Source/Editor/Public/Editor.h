@@ -47,6 +47,9 @@ private:
 	void InitializeLayout();
 	void UpdateLayout();
 
+	// 선택 액터의 프리미티브를 더티로 등록
+	void MarkActorPrimitivesDirty(AActor* InActor);
+
 	void ProcessMouseInput(ULevel* InLevel);
 	TArray<UPrimitiveComponent*> FindCandidatePrimitives(ULevel* InLevel);
 
@@ -93,4 +96,7 @@ private:
 	float TargetRootRatio = 0.5f;
 	float TargetLeftRatio = 0.5f;
 	float TargetRightRatio = 0.5f;
+
+	// 드래그 동안 누적되는 더티 프리미티브 큐
+	TArray<UPrimitiveComponent*> PendingDirtyPrims;
 };
