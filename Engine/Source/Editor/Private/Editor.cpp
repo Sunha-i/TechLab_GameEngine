@@ -113,6 +113,8 @@ void UEditor::Update()
 
 	BatchLines.UpdateVertexBuffer();
 
+	EnsureBVHUpToDate(ULevelManager::GetInstance().GetCurrentLevel());
+
 	ProcessMouseInput(ULevelManager::GetInstance().GetCurrentLevel());
 
 	UpdateLayout();
@@ -559,54 +561,60 @@ TArray<UPrimitiveComponent*> UEditor::FindCandidatePrimitives(ULevel* InLevel)
 	return Candidate;
 }
 
-UPrimitiveComponent* UEditor::PickPrimitiveUsingBVH(UCamera* InCamera, const FRay& WorldRay, ULevel* InLevel, float* OutDistance)
+void UEditor::EnsureBVHUpToDate(ULevel* InLevel)
 {
+	if (!InLevel)
+	{
+		return;
+	}
+
 	const TArray<TObjectPtr<UPrimitiveComponent>>& LevelPrims = InLevel->GetLevelPrimitiveComponents();
 
-	static FBVH SBVH;
-	static size_t SLastCount = 0;
-	static int sRefitTick = 0;
-
-	if (SLastCount != LevelPrims.size())
+	// 1) 프리미티브 개수가 변했으면 즉시 재빌드
+	if (SceneBVHLastCount != LevelPrims.size())
 	{
 		TArray<UPrimitiveComponent*> RawPrims;
 		RawPrims.reserve(LevelPrims.size());
-		for (auto& Prim : LevelPrims) { RawPrims.push_back(Prim); }
+		for (auto& Prim : LevelPrims)
+		{
+			RawPrims.push_back(Prim);
+		}
 
-		SBVH.Build(RawPrims);
-		SLastCount = LevelPrims.size();
+		SceneBVH.Build(RawPrims);
+		SceneBVHLastCount = LevelPrims.size();
 
-		// 빌드 후 더티 큐 초기화
 		PendingDirtyPrims.clear();
+		SceneBVHRefitTick = 0;
+		return;
 	}
-	else
+
+	// 2) 더티가 있으면 부분 리핏
+	if (!PendingDirtyPrims.empty())
 	{
-		// 더티가 있으면 부분 리핏, 없으면 주기적으로 전체 리핏(예: 60픽마다 한번)
-		if (!PendingDirtyPrims.empty())
-		{
-			SBVH.RefitDirtyByPrims(PendingDirtyPrims);
-			PendingDirtyPrims.clear();
-			sRefitTick = 0; // 부분 리핏 후 카운터 리셋
-		}
-		else
-		{
-			if ((++sRefitTick % 60) == 0)
-			{
-				SBVH.Refit();
-			}
-		}
+		SceneBVH.RefitDirtyByPrims(PendingDirtyPrims);
+		PendingDirtyPrims.clear();
+		SceneBVHRefitTick = 0;
+		return;
 	}
+
+	// 3) 주기적 전체 리핏(품질 유지용)
+	if ((++SceneBVHRefitTick % 60) == 0)
+	{
+		SceneBVH.Refit();
+	}
+}
+
+UPrimitiveComponent* UEditor::PickPrimitiveUsingBVH(UCamera* InCamera, const FRay& WorldRay, ULevel* InLevel, float* OutDistance)
+{
+	// 안전장치: 혹시라도 선행 갱신이 안 됐다면 여기서 한 번 더 맞춤
+	EnsureBVHUpToDate(InLevel);
 
 	TArray<UPrimitiveComponent*> Candidate;
-	SBVH.QueryRay(WorldRay, Candidate);
+	SceneBVH.QueryRay(WorldRay, Candidate);
 
 	if (Candidate.empty())
 	{
-		if (OutDistance)
-		{
-			*OutDistance = -1.0f;
-		}
-
+		if (OutDistance) *OutDistance = -1.0f;
 		return nullptr;
 	}
 

@@ -6,6 +6,7 @@
 #include "Editor/Public/ObjectPicker.h"
 #include "Editor/Public/BatchLines.h"
 #include "Editor/Public/SplitterWindow.h"
+#include "Utility/Public/BVH.h"
 
 class UPrimitiveComponent;
 class FViewportClient;
@@ -53,6 +54,8 @@ private:
 	void ProcessMouseInput(ULevel* InLevel);
 	TArray<UPrimitiveComponent*> FindCandidatePrimitives(ULevel* InLevel);
 
+	// BVH 선행 갱신(씬 로딩/변경 시 Build, 드래그 종료 더티 전달 시 부분 Refit, 주기적 전체 Refit)
+	void EnsureBVHUpToDate(ULevel* InLevel);
 	// BVH를 사용해 피킹 후보를 모으고 최종 Primitive를 반환
 	UPrimitiveComponent* PickPrimitiveUsingBVH(UCamera* InCamera, const FRay& WorldRay, ULevel* InLevel, float* OutDistance);
 
@@ -96,6 +99,11 @@ private:
 	float TargetRootRatio = 0.5f;
 	float TargetLeftRatio = 0.5f;
 	float TargetRightRatio = 0.5f;
+
+	// BVH 캐시
+	FBVH   SceneBVH{};
+	int64  SceneBVHLastCount = 0;
+	int64  SceneBVHRefitTick = 0;
 
 	// 드래그 동안 누적되는 더티 프리미티브 큐
 	TArray<UPrimitiveComponent*> PendingDirtyPrims;
