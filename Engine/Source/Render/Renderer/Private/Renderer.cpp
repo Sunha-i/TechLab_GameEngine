@@ -17,6 +17,7 @@
 #include "Texture/Public/Texture.h"
 #include "Texture/Public/TextureRenderProxy.h"
 #include "Source/Component/Mesh/Public/StaticMesh.h"
+#include "Render/Spatial/Public/Frustum.h"
 
 IMPLEMENT_SINGLETON_CLASS_BASE(URenderer)
 
@@ -294,21 +295,34 @@ void URenderer::RenderBegin() const
 void URenderer::RenderLevel(UCamera* InCurrentCamera)
 {
 	// Level 없으면 Early Return
-	if (!ULevelManager::GetInstance().GetCurrentLevel())
-	{
+	ULevel* CurrentLevel = ULevelManager::GetInstance().GetCurrentLevel();
+	if (!CurrentLevel)
 		return;
-	}
 
-	TObjectPtr<UBillBoardComponent> BillBoard = nullptr;
-	// Render Primitive
-	for (auto& PrimitiveComponent : ULevelManager::GetInstance().GetCurrentLevel()->GetLevelPrimitiveComponents())
+	// Frustum Culling Test
+	FFrustum ViewFrustum = InCurrentCamera->GetViewFrustum();
+	TArray<UPrimitiveComponent*> VisibleComponents;
+
+	for (auto& PrimitiveComponent : CurrentLevel->GetLevelPrimitiveComponents())
 	{
 		// TODO(KHJ) Visible 여기서 Control 하고 있긴 한데 맞는지 Actor 단위 렌더링 할 때도 이렇게 써야할지 고민 필요
 		if (!PrimitiveComponent || !PrimitiveComponent->IsVisible())
-		{
 			continue;
-		}
 
+		FVector Min, Max;
+		PrimitiveComponent->GetWorldAABB(Min, Max);
+		FAABB WorldBounds(Min, Max);
+
+		if (ViewFrustum.IsBoxInFrustum(WorldBounds))
+		{
+			VisibleComponents.push_back(PrimitiveComponent);
+		}
+	}
+
+	// Render Primitive
+	TObjectPtr<UBillBoardComponent> BillBoard = nullptr;
+	for (auto& PrimitiveComponent : VisibleComponents)
+	{
 		// Get view mode from editor
 		FRenderState RenderState = PrimitiveComponent->GetRenderState();
 		const EViewModeIndex ViewMode = ULevelManager::GetInstance().GetEditor()->GetViewMode();
