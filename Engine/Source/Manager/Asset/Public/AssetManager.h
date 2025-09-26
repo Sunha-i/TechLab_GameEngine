@@ -43,6 +43,9 @@ public:
 
 	// StaticMesh 관련 함수
 	void LoadAllObjStaticMesh();
+	bool HasStaticMesh(const FName& InFilePath) const;
+	UStaticMesh* GetStaticMesh(const FName& InFilePath) const;
+
 	ID3D11Buffer* CreateVertexBuffer(TArray<FNormalVertex> InVertices);
 	ID3D11Buffer* GetVertexBuffer(FName InObjPath);
 	ID3D11Buffer* CreateIndexBuffer(TArray<uint32> InIndices);

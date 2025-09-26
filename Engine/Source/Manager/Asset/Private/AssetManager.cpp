@@ -196,6 +196,17 @@ void UAssetManager::LoadAllObjStaticMesh()
 	}
 }
 
+bool UAssetManager::HasStaticMesh(const FName& InFilePath) const
+{
+	return StaticMeshCache.find(InFilePath) != StaticMeshCache.end();
+}
+
+UStaticMesh* UAssetManager::GetStaticMesh(const FName& InFilePath) const
+{
+	const auto& Iterator = StaticMeshCache.find(InFilePath);
+	return Iterator != StaticMeshCache.end() ? Iterator->second.get() : nullptr;
+}
+
 ID3D11Buffer* UAssetManager::GetVertexBuffer(FName InObjPath)
 {
 	if (StaticMeshVertexBuffers.count(InObjPath))

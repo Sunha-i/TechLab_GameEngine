@@ -265,13 +265,9 @@ void FObjManager::CreateMaterialsFromMTL(UStaticMesh* StaticMesh, FStaticMesh* S
 
 UStaticMesh* FObjManager::LoadObjStaticMesh(const FName& PathFileName, const FObjImporter::Configuration& Config)
 {
-	for (TObjectIterator<UStaticMesh> It; It; ++It)
+	if (UStaticMesh* StaticMesh = UAssetManager::GetInstance().GetStaticMesh(PathFileName))
 	{
-		UStaticMesh* StaticMesh = *It;
-		if (StaticMesh->GetAssetPathFileName() == PathFileName)
-		{
-			return *It;
-		}
+		return StaticMesh;
 	}
 
 	FStaticMesh* StaticMeshAsset = FObjManager::LoadObjStaticMeshAsset(PathFileName, Config);
