@@ -491,8 +491,7 @@ void UEditor::ProcessMouseInput(ULevel* InLevel)
 				ActorPicked = PrimitiveCollided ? PrimitiveCollided->GetOwner() : nullptr;
 			}
 
-			// 퍼포먼스 측정 종료 및 시간, 카운트 누적
-			PickCounter.Finish();
+			// 퍼포먼스 측정 종료 및 시간, 카운트 누적 -> RAII 객체 소멸 시점에 자동으로 처리
 		}
 
 		if (Gizmo.GetGizmoDirection() == EGizmoDirection::None)
