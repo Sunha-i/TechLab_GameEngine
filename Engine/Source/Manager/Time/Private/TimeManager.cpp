@@ -51,24 +51,32 @@ void UTimeManager::CalculateFPS()
 {
 	if (DeltaTime > 0.0f)
 	{
-		FrameSpeedSamples[FrameSpeedSampleIndex] = 1.0f / DeltaTime;
+		// Frame time을 millisecond 단위로 저장
+		FrameSpeedSamples[FrameSpeedSampleIndex] = DeltaTime * 1000.0f;
 		FrameSpeedSampleIndex = (FrameSpeedSampleIndex + 1) % Time::FPS_SAMPLE_COUNT;
 	}
 
-	float FPSSum = 0.0f;
+	float FrameTimeSum = 0.0f;
+	float WeightSum = 0.0f;
 	int ValidSampleCount = 0;
 
 	for (int i = 0; i < Time::FPS_SAMPLE_COUNT; ++i)
 	{
 		if (FrameSpeedSamples[i] > 0.0f)
 		{
-			FPSSum += FrameSpeedSamples[i];
+			// 가벼운 가중치: 최근 샘플일수록 높은 가중치 (1.0 ~ 0.5)
+			int SampleAge = (FrameSpeedSampleIndex - i + Time::FPS_SAMPLE_COUNT) % Time::FPS_SAMPLE_COUNT;
+			float Weight = 1.0f - (SampleAge * 0.5f / Time::FPS_SAMPLE_COUNT);
+
+			FrameTimeSum += FrameSpeedSamples[i] * Weight;
+			WeightSum += Weight;
 			++ValidSampleCount;
 		}
 	}
 
-	if (ValidSampleCount > 0)
+	if (ValidSampleCount > 0 && FrameTimeSum > 0.0f)
 	{
-		FPS = FPSSum / ValidSampleCount;
+		float AverageFrameTime = FrameTimeSum / WeightSum;
+		FPS = 1000.0f / AverageFrameTime;  // ms → FPS 변환
 	}
 }
