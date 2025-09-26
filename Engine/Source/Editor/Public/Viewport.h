@@ -42,6 +42,8 @@ public:
 	void UpdateOrthoFocusPointByDelta(const FVector& InDelta);
 
 	bool IsSingleViewportMode() const;
+	void SetSingleViewportMode(int InActiveIndex);
+	void SetMultiViewportMode();
 
 	/**
 	* @brief 현재 활성화된 뷰포트를 반환합니다.
@@ -63,5 +65,7 @@ private:
 	TArray<FViewportClient> ViewportClients = {};
 	FViewportClient* ActiveViewportClient = nullptr;
 	FVector FocusPoint = { 0.0f, 0.0f, 0.0f }; 	// 직교 투영 카메라가 공유하는 좌표
+	bool bIsSingleMode = false;  // 현재 싱글 뷰포트 모드인지
+	int SingleModeActiveIndex = 0;  // 싱글 모드시 활성 뷰포트 인덱스
 };
 

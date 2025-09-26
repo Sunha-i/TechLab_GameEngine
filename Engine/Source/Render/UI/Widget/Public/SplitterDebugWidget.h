@@ -2,6 +2,7 @@
 #include "Render/UI/Widget/Public/Widget.h"
 
 class SSplitter;
+class UEditor;
 
 class USplitterDebugWidget : public UWidget
 {
@@ -20,6 +21,8 @@ public:
 		RightSplitter = InRight;
 	}
 
+	void SetVisible(bool bInVisible) { bSplittersVisible = bInVisible; }
+
 private:
 	// 이름 없이 객체 생성 방지를 위해 추가
 	USplitterDebugWidget() = delete;
@@ -27,4 +30,5 @@ private:
 	const SSplitter* RootSplitter = nullptr;
 	const SSplitter* LeftSplitter = nullptr;
 	const SSplitter* RightSplitter = nullptr;
+	bool bSplittersVisible = true;  // 스플리터 표시 여부
 };

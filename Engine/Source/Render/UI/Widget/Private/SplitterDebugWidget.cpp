@@ -12,7 +12,7 @@ USplitterDebugWidget::~USplitterDebugWidget()
 
 void USplitterDebugWidget::RenderWidget()
 {
-	if (!RootSplitter || !LeftSplitter || !RightSplitter) { return; }
+	if (!RootSplitter || !LeftSplitter || !RightSplitter || !bSplittersVisible) { return; }
 
 	// 화면의 최상단에 그려지도록 포그라운드 드로우 리스트를 사용합니다.
 	ImDrawList* DrawList = ImGui::GetBackgroundDrawList();

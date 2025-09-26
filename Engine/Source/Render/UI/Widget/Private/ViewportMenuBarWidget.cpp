@@ -36,6 +36,9 @@ void UViewportMenuBarWidget::RenderWidget()
 		FViewportClient& ViewportClient = ViewportClients[Index];
 		const D3D11_VIEWPORT& ViewportInfo = ViewportClient.GetViewportInfo();
 
+		// 뷰포트가 숨겨져 있으면 UI도 렌더링하지 않음
+		if (!ViewportClient.bIsVisible) { continue; }
+
 		// 뷰포트 영역이 너무 작으면 렌더링하지 않음
 		if (ViewportInfo.Width < 1.0f || ViewportInfo.Height < 1.0f) { continue; }
 
@@ -118,8 +121,10 @@ void UViewportMenuBarWidget::RenderWidget()
 
 			// 뷰포트 레이아웃 전환 버튼
 			{
-				const char* LayoutIcon = bIsSingleViewportClient ? "[+]" : "□";
-				const char* TooltipText = bIsSingleViewportClient ? "Switch to 4 Viewport" : "Switch to Single Viewport";
+				// 실제 뷰포트 상태와 동기화
+				bool bCurrentSingleMode = Viewport->IsSingleViewportMode();
+				const char* LayoutIcon = bCurrentSingleMode ? "[+]" : "□";
+				const char* TooltipText = bCurrentSingleMode ? "Switch to 4 Viewport" : "Switch to Single Viewport";
 				const float ButtonWidth = 25.0f;
 
 				ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ButtonWidth);
@@ -128,8 +133,7 @@ void UViewportMenuBarWidget::RenderWidget()
 				{
 					if (Editor)
 					{
-						bIsSingleViewportClient = !bIsSingleViewportClient;
-						if (bIsSingleViewportClient)
+						if (!bCurrentSingleMode)  // 현재 멀티 -> 싱글로 전환
 						{
 							FViewportClient* ActiveClient = Viewport->GetActiveViewportClient();
 							int ActiveIndex = Index;
@@ -142,7 +146,7 @@ void UViewportMenuBarWidget::RenderWidget()
 							}
 							Editor->SetSingleViewportLayout(ActiveIndex);
 						}
-						else
+						else  // 현재 싱글 -> 멀티로 전환
 						{
 							Editor->RestoreMultiViewportLayout();
 						}

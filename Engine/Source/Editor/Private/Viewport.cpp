@@ -174,3 +174,33 @@ void FViewport::SetFocusPoint(const FVector& NewFocusPoint)
 	FocusPoint = NewFocusPoint;
 	UpdateAllViewportClientCameras();
 }
+
+bool FViewport::IsSingleViewportMode() const
+{
+	return bIsSingleMode;
+}
+
+void FViewport::SetSingleViewportMode(int InActiveIndex)
+{
+	if (InActiveIndex < 0 || InActiveIndex >= ViewportClients.size()) return;
+
+	bIsSingleMode = true;
+	SingleModeActiveIndex = InActiveIndex;
+
+	// 지정된 뷰포트만 표시, 나머지는 숨김
+	for (int i = 0; i < ViewportClients.size(); ++i)
+	{
+		ViewportClients[i].bIsVisible = (i == InActiveIndex);
+	}
+}
+
+void FViewport::SetMultiViewportMode()
+{
+	bIsSingleMode = false;
+
+	// 모든 뷰포트 표시
+	for (auto& ViewportClient : ViewportClients)
+	{
+		ViewportClient.bIsVisible = true;
+	}
+}

@@ -82,6 +82,7 @@ public:
 	D3D11_VIEWPORT ViewportInfo = {};
 	UCamera Camera;
 	bool bIsActive = false;
+	bool bIsVisible = true;  // 뷰포트 표시 여부 (기본값: 표시)
 	EViewportCameraType CameraType = EViewportCameraType::Perspective;
 };
 

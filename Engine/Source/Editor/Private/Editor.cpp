@@ -13,6 +13,7 @@
 #include "Manager/Input/Public/InputManager.h"
 #include "Manager/Config/Public/ConfigManager.h"
 #include "Manager/Time/Public/TimeManager.h"
+#include "Render/Renderer/Public/Renderer.h"
 #include "Component/Public/PrimitiveComponent.h"
 #include "Level/Public/Level.h"
 #include "Global/Quaternion.h"
@@ -20,6 +21,13 @@
 UEditor::UEditor()
 {
 	const TArray<float>& SplitterRatio = UConfigManager::GetInstance().GetSplitterRatio();
+
+	// ConfigManager에서 불러온 비율을 먼저 Saved 비율로 저장 (멀티모드 복원용)
+	SavedRootRatio = SplitterRatio[0];
+	SavedLeftRatio = SplitterRatio[1];
+	SavedRightRatio = SplitterRatio[2];
+
+	// 스플리터에도 적용
 	RootSplitter.SetRatio(SplitterRatio[0]);
 	LeftSplitter.SetRatio(SplitterRatio[1]);
 	RightSplitter.SetRatio(SplitterRatio[2]);
@@ -43,6 +51,10 @@ UEditor::UEditor()
 	}
 
 	InitializeLayout();
+	// 초기 상태를 싱글 뷰포트 모드로 설정 (첫 번째 뷰포트 표시)
+	// TODO: ConfigManager에서 초기 뷰포트 모드 설정을 읽어오도록 개선 필요
+	// 저장된 멀티모드 비율은 유지하면서 싱글모드로 시작
+	SetSingleViewportLayout(0);
 }
 
 UEditor::~UEditor()
@@ -130,6 +142,21 @@ void UEditor::SetSingleViewportLayout(int InActiveIndex)
 		SavedRightRatio = RightSplitter.GetRatio();
 	}
 
+	// 싱글 모드로 전환 시 드래그 상태 정리
+	DraggedSplitter = nullptr;
+
+	// 뷰포트 가시성 제어 - 지정된 뷰포트만 표시
+	if (FViewport* ViewportClient = URenderer::GetInstance().GetViewportClient())
+	{
+		ViewportClient->SetSingleViewportMode(InActiveIndex);
+	}
+
+	// 스플리터 숨기기 (싱글 모드에서는 크기 조절 불필요)
+	if (auto* SplitterWidget = reinterpret_cast<USplitterDebugWidget*>(UUIManager::GetInstance().FindWidget("Splitter Widget")))
+	{
+		SplitterWidget->SetVisible(false);
+	}
+
 	SourceRootRatio = RootSplitter.GetRatio();
 	SourceLeftRatio = LeftSplitter.GetRatio();
 	SourceRightRatio = RightSplitter.GetRatio();
@@ -172,6 +199,18 @@ void UEditor::SetSingleViewportLayout(int InActiveIndex)
 void UEditor::RestoreMultiViewportLayout()
 {
 	if (ViewportLayoutState == EViewportLayoutState::Animating) return;
+
+	// 뷰포트 가시성 제어 - 모든 뷰포트 표시
+	if (FViewport* ViewportClient = URenderer::GetInstance().GetViewportClient())
+	{
+		ViewportClient->SetMultiViewportMode();
+	}
+
+	// 스플리터 다시 표시 (멀티 모드에서는 크기 조절 필요)
+	if (auto* SplitterWidget = reinterpret_cast<USplitterDebugWidget*>(UUIManager::GetInstance().FindWidget("Splitter Widget")))
+	{
+		SplitterWidget->SetVisible(true);
+	}
 
 	SourceRootRatio = RootSplitter.GetRatio();
 	SourceLeftRatio = LeftSplitter.GetRatio();
@@ -228,26 +267,30 @@ void UEditor::UpdateLayout()
 		}
 	}
 
-	// 1. 드래그 상태가 아니라면 커서의 상태를 감지합니다.
-	if (DraggedSplitter == nullptr)
+	// 싱글 뷰포트 모드가 아닐 때만 스플리터 상호작용 허용
+	if (ViewportLayoutState != EViewportLayoutState::Single)
 	{
-		if (LeftSplitter.IsHovered(MousePosition) || RightSplitter.IsHovered(MousePosition))
+		// 1. 드래그 상태가 아니라면 커서의 상태를 감지합니다.
+		if (DraggedSplitter == nullptr)
 		{
-			bIsHoveredOnSplitter = true;
+			if (LeftSplitter.IsHovered(MousePosition) || RightSplitter.IsHovered(MousePosition))
+			{
+				bIsHoveredOnSplitter = true;
+			}
+			else if (RootSplitter.IsHovered(MousePosition))
+			{
+				bIsHoveredOnSplitter = true;
+			}
 		}
-		else if (RootSplitter.IsHovered(MousePosition))
-		{
-			bIsHoveredOnSplitter = true;
-		}
-	}
 
-	// 2. 스플리터 위에 커서가 있으며 클릭을 한다면, 드래그 상태로 활성화합니다.
-	if (UInputManager::GetInstance().IsKeyPressed(EKeyInput::MouseLeft) && bIsHoveredOnSplitter)
-	{
-		// 호버 상태에 따라 드래그할 스플리터를 결정합니다.
-		if (LeftSplitter.IsHovered(MousePosition)) { DraggedSplitter = &LeftSplitter; }				// 좌상, 좌하
-		else if (RightSplitter.IsHovered(MousePosition)) { DraggedSplitter = &RightSplitter; }		// 우상, 우하
-		else if (RootSplitter.IsHovered(MousePosition)) { DraggedSplitter = &RootSplitter; }
+		// 2. 스플리터 위에 커서가 있으며 클릭을 한다면, 드래그 상태로 활성화합니다.
+		if (UInputManager::GetInstance().IsKeyPressed(EKeyInput::MouseLeft) && bIsHoveredOnSplitter)
+		{
+			// 호버 상태에 따라 드래그할 스플리터를 결정합니다.
+			if (LeftSplitter.IsHovered(MousePosition)) { DraggedSplitter = &LeftSplitter; }				// 좌상, 좌하
+			else if (RightSplitter.IsHovered(MousePosition)) { DraggedSplitter = &RightSplitter; }		// 우상, 우하
+			else if (RootSplitter.IsHovered(MousePosition)) { DraggedSplitter = &RootSplitter; }
+		}
 	}
 
 	// 3. 드래그 상태라면 스플리터 기능을 이행합니다.
@@ -309,12 +352,37 @@ void UEditor::UpdateLayout()
 	if (FViewport* ViewportClient = URenderer::GetInstance().GetViewportClient())
 	{
 		auto& Viewports = ViewportClient->GetViewports();
-		for (int i = 0; i < 4; ++i)
+
+		// 싱글 뷰포트 모드일 때는 활성 뷰포트만 전체 화면으로 설정
+		if (ViewportLayoutState == EViewportLayoutState::Single && ViewportClient->IsSingleViewportMode())
 		{
-			if (i < Viewports.size())
+			for (int i = 0; i < 4; ++i)
 			{
-				const FRect& Rect = ViewportWindows[i].Rect;
-				Viewports[i].SetViewportInfo({ Rect.Left, Rect.Top, Rect.Width, Rect.Height, 0.0f, 1.0f });
+				if (i < Viewports.size())
+				{
+					if (Viewports[i].bIsVisible)
+					{
+						// 활성 뷰포트는 전체 화면
+						Viewports[i].SetViewportInfo({ WorkableRect.Left, WorkableRect.Top, WorkableRect.Width, WorkableRect.Height, 0.0f, 1.0f });
+					}
+					else
+					{
+						// 비활성 뷰포트는 크기 0으로 설정
+						Viewports[i].SetViewportInfo({ 0, 0, 0, 0, 0.0f, 1.0f });
+					}
+				}
+			}
+		}
+		else
+		{
+			// 멀티 뷰포트 모드일 때는 기존 스플리터 영역 사용
+			for (int i = 0; i < 4; ++i)
+			{
+				if (i < Viewports.size())
+				{
+					const FRect& Rect = ViewportWindows[i].Rect;
+					Viewports[i].SetViewportInfo({ Rect.Left, Rect.Top, Rect.Width, Rect.Height, 0.0f, 1.0f });
+				}
 			}
 		}
 	}
