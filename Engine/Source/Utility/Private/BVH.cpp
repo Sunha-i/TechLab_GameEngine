@@ -173,3 +173,62 @@ void FBVH::QueryRay(const FRay& Ray, TArray<UPrimitiveComponent*>& OutCandidates
 		}
 	}
 }
+
+void FBVH::Refit()
+{
+	if (Primitives.empty() || Nodes.empty())
+	{
+		return;
+	}
+
+	for (size_t I = 0; I < Primitives.size(); ++I)
+	{
+		FVector MinW{}, MaxW{};
+		Primitives[I]->GetWorldAABB(MinW, MaxW);
+		PrimBounds[I] = FAABB(MinW, MaxW);
+	}
+
+	RefitNode(0);
+}
+
+void FBVH::RefitNode(int64 NodeIndex)
+{
+	FNode& Node = Nodes[NodeIndex];
+	if (Node.IsLeaf())
+	{
+		FVector BMin(std::numeric_limits<float>::infinity(),
+			std::numeric_limits<float>::infinity(),
+			std::numeric_limits<float>::infinity());
+		FVector BMax(-std::numeric_limits<float>::infinity(),
+			-std::numeric_limits<float>::infinity(),
+			-std::numeric_limits<float>::infinity());
+		for (int64 I = 0; I < Node.Count; ++I)
+		{
+			const int64 P = Indices[Node.Start + I];
+			const FAABB& A = PrimBounds[P];
+			BMin.X = std::min(BMin.X, A.Min.X); BMin.Y = std::min(BMin.Y, A.Min.Y); BMin.Z = std::min(BMin.Z, A.Min.Z);
+			BMax.X = std::max(BMax.X, A.Max.X); BMax.Y = std::max(BMax.Y, A.Max.Y); BMax.Z = std::max(BMax.Z, A.Max.Z);
+		}
+		Node.Bounds = FAABB(BMin, BMax);
+		return;
+	}
+
+	if (Node.Left >= 0)
+	{
+		RefitNode(Node.Left);
+	}
+	if (Node.Right >= 0)
+	{
+		RefitNode(Node.Right);
+	}
+
+	const FAABB& L = Nodes[Node.Left].Bounds;
+	const FAABB& R = Nodes[Node.Right].Bounds;
+	FVector BMin(std::min(L.Min.X, R.Min.X),
+		std::min(L.Min.Y, R.Min.Y),
+		std::min(L.Min.Z, R.Min.Z));
+	FVector BMax(std::max(L.Max.X, R.Max.X),
+		std::max(L.Max.Y, R.Max.Y),
+		std::max(L.Max.Z, R.Max.Z));
+	Node.Bounds = FAABB(BMin, BMax);
+}

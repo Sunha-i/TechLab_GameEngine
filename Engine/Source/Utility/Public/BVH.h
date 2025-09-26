@@ -14,6 +14,9 @@ public:
 	// Ray와 교차 가능한 후보 프리미티브를 outCandidates에 추가 (교차 '가능성'만 필터)
 	void QueryRay(const FRay& Ray, TArray<UPrimitiveComponent*>& OutCandidates) const;
 
+	// 개수 동일 시 바운딩만 갱신
+	void Refit();
+
 	void Clear();
 
 	size_t GetPrimitiveCount() const { return Primitives.size(); }
@@ -37,4 +40,7 @@ private:
 
 	int64 BuildRecursive(int64* IndexPtr, int64 Count);
 	bool RayIntersectsAABB(const FRay& Ray, const FAABB& Box) const;
+
+	// 바텀업 리핏
+	void RefitNode(int64 NodeIndex);
 };

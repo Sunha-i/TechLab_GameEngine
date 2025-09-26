@@ -497,9 +497,14 @@ void UEditor::ProcessMouseInput(ULevel* InLevel)
 				{
 					TArray<UPrimitiveComponent*> RawPrims;
 					RawPrims.reserve(LevelPrims.size());
-					for (auto& p : LevelPrims) { RawPrims.push_back(p); }
+					for (auto& Prim : LevelPrims) { RawPrims.push_back(Prim); }
 					sBVH.Build(RawPrims);
 					sLastCount = LevelPrims.size();
+				}
+				else
+				{
+					// 개수 동일: 바운딩만 최신화
+					sBVH.Refit();
 				}
 
 				// 3) BVH로 후보 질의
