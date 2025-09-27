@@ -1,7 +1,6 @@
 #include "pch.h"
 #include "Utility/Public/BVH.h"
-#include <limits>
-#include <algorithm>
+#include "Utility/Public/ScopeCycleCounter.h"
 
 // FBVH: 매우 단순한 median split 기반 BVH
 // - Build: 입력 프리미티브로 트리를 구성
@@ -375,6 +374,8 @@ bool FBVH::RayIntersectsAABB(const FRayCached& Cached, const FAABB& Box) const
 
 bool FBVH::RayIntersectsAABB(const FRayCached& Ray, const FAABB& Box, float& OutTMin, float& OutTMax) const
 {
+	FScopeCycleCounter Counter(GetRayAABBStatId());
+
 	float TMin = 0.f, TMax = std::numeric_limits<float>::max();
 
 	const float BMin[3] = { Box.Min.X, Box.Min.Y, Box.Min.Z };

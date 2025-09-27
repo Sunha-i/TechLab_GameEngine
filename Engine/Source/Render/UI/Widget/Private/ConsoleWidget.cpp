@@ -493,6 +493,11 @@ void UConsoleWidget::HandleStatCommand(const FString& StatCommand)
 		StatOverlay.ShowPicking(true);
 		AddLog(ELogType::Success, "Picking overlay enabled");
 	}
+	else if (StatCommand == "bvh")
+	{
+		StatOverlay.ShowBVH(true);
+		AddLog(ELogType::Success, "BVH overlay enabled");
+	}
 	else if (StatCommand == "none")
 	{
 		StatOverlay.ShowAll(false);
