@@ -4,7 +4,6 @@
 #include "Physics/Public/AABB.h"
 #include "Component/Public/PrimitiveComponent.h"
 
-// 매우 단순한 SAH 없이 median split 기반 BVH
 class FBVH
 {
 public:
@@ -14,8 +13,14 @@ public:
 	// Ray와 교차 가능한 후보 프리미티브를 outCandidates에 추가 (교차 '가능성'만 필터)
 	void QueryRay(const FRay& Ray, TArray<UPrimitiveComponent*>& OutCandidates) const;
 
-	// 개수 동일 시 바운딩만 갱신
+	// 전체 리핏 (바텀업)
 	void Refit();
+
+	// Dirty-only 리핏 (프리미티브 인덱스 집합)
+	void RefitDirty(const TArray<int64>& DirtyPrimIndices);
+
+	// Dirty-only 리핏 (프리미티브 포인터 집합)
+	void RefitDirtyByPrims(const TArray<UPrimitiveComponent*>& DirtyPrims);
 
 	void Clear();
 
@@ -38,9 +43,28 @@ private:
 	TArray<int64> Indices;                   // Primitives 인덱스
 	TArray<FAABB> PrimBounds;                // 각 Primitive의 월드 AABB
 
+	// Dirty-only 리핏 지원용 캐시
+	TArray<int64> Parent;                    // 각 노드의 부모 인덱스 (루트는 -1)
+	TArray<int64> PrimToLeaf;                // 각 프리미티브가 속한 leaf 노드 인덱스
+	TMap<UPrimitiveComponent*, int64> PrimIndexMap; // 포인터→인덱스
+
+	// SAH 보조: AABB 표면적
+	static float SurfaceArea(const FAABB& B);
+
 	int64 BuildRecursive(int64* IndexPtr, int64 Count);
-	bool RayIntersectsAABB(const FRay& Ray, const FAABB& Box) const;
+
+	struct FRayCached
+	{
+		float Origin[3];
+		float InvDir[3];
+	};
+
+	bool RayIntersectsAABB(const FRayCached& Ray, const FAABB& Box) const;
 
 	// 바텀업 리핏
 	void RefitNode(int64 NodeIndex);
+
+	// 부분 리핏 보조
+	void RefitLeafBounds(int64 LeafNodeIndex);
+	void RefitInternalBounds(int64 NodeIndex);
 };
