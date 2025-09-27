@@ -24,6 +24,9 @@ public:
 
 	void Clear();
 
+	// front-to-back 트래버설 중 조기 가지치기 + 리프에서 정밀 검사 수행
+	bool TraverseFrontToBackFirstHit(const FRay& Ray, float& InOutBestDist, UPrimitiveComponent*& OutHit, const std::function<bool(UPrimitiveComponent*, float&)>& PreciseTest) const;
+
 	size_t GetPrimitiveCount() const { return Primitives.size(); }
 
 private:
@@ -60,6 +63,9 @@ private:
 	};
 
 	bool RayIntersectsAABB(const FRayCached& Ray, const FAABB& Box) const;
+
+	// TMin/TMax까지 계산해 반환
+	bool RayIntersectsAABB(const FRayCached& Ray, const FAABB& Box, float& OutTMin, float& OutTMax) const;
 
 	// 바텀업 리핏
 	void RefitNode(int64 NodeIndex);
