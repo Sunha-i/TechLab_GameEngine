@@ -2,6 +2,7 @@
 
 #include "ObjImporter.h"
 #include "Component/Mesh/Public/StaticMesh.h"
+#include "Utility/Public/StaticMeshBVH.h"
 
 struct FAABB;
 
@@ -45,6 +46,8 @@ public:
 	void LoadAllObjStaticMesh();
 	bool HasStaticMesh(const FName& InFilePath) const;
 	UStaticMesh* GetStaticMesh(const FName& InFilePath) const;
+	const FStaticMeshBVH* GetStaticMeshBVH(const FName& InFilePath) const;
+	const FStaticMeshBVH* GetStaticMeshBVH(const UStaticMesh* InStaticMesh) const;
 
 	ID3D11Buffer* CreateVertexBuffer(TArray<FNormalVertex> InVertices);
 	ID3D11Buffer* GetVertexBuffer(FName InObjPath);
@@ -92,4 +95,5 @@ private:
 	// AABB Resource
 	TMap<EPrimitiveType, FAABB> AABBs;		// 각 타입별 AABB 저장
 	TMap<FName, FAABB> StaticMeshAABBs;	// 스태틱 메시용 AABB 저장
+	TMap<FName, FStaticMeshBVH> StaticMeshBVHs; // 스태틱 메시용 BVH 저장
 };

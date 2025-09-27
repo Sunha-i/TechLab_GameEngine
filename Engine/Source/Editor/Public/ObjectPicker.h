@@ -1,5 +1,6 @@
 #pragma once
 #include "Editor/Public/Gizmo.h"
+#include "Utility/Public/StaticMeshBVH.h"
 
 class UPrimitiveComponent;
 class AActor;

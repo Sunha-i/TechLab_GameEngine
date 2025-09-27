@@ -17,7 +17,7 @@
 #include "Level/Public/Level.h"
 #include "Global/Quaternion.h"
 #include "Utility/Public/ScopeCycleCounter.h"
-#include "Utility/Public/BVH.h"
+#include "Utility/Public/SceneBVH.h"
 
 UEditor::UEditor()
 {

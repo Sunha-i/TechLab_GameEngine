@@ -8,6 +8,10 @@
 #include "ImGui/imgui.h"
 #include "Level/Public/Level.h"
 #include "Global/Quaternion.h"
+#include "Manager/Asset/Public/AssetManager.h"
+#include "Component/Mesh/Public/StaticMeshComponent.h"
+#include "Component/Mesh/Public/StaticMesh.h"
+#include "Utility/Public/StaticMeshBVH.h"
 
 FRay UObjectPicker::GetModelRay(const FRay& Ray, UPrimitiveComponent* Primitive)
 {
@@ -196,40 +200,97 @@ void UObjectPicker::PickGizmo(UCamera* InActiveCamera, const FRay& WorldRay, UGi
 
 //개별 primitive와 ray 충돌 검사
 bool UObjectPicker::IsRayPrimitiveCollided(UCamera* InActiveCamera, const FRay& ModelRay, UPrimitiveComponent* Primitive, const FMatrix& ModelMatrix, float* ShortestDistance)
-
 {
+	// StaticMeshComponent이면 Static Mesh BVH 사용 시도
+	if (auto* SMC = Cast<UStaticMeshComponent>(Primitive))
+	{
+		if (UStaticMesh* Mesh = SMC->GetStaticMesh())
+		{
+			if (const FStaticMeshBVH* MBVH = UAssetManager::GetInstance().GetStaticMeshBVH(Mesh))
+			{
+				const TArray<FNormalVertex>* Vertices = Primitive->GetVerticesData();
+				const TArray<uint32>* Indices = Primitive->GetIndicesData();
+				if (!Vertices || Vertices->empty()) return false;
+
+				bool bHit = false;
+				float LocalBest = *ShortestDistance;
+
+				// 모델T 컷오프(있으면 front-to-back 가지치기 강화)
+				float CutoffT = std::numeric_limits<float>::infinity();
+				{
+					const FVector4 md(ModelRay.Direction.X, ModelRay.Direction.Y, ModelRay.Direction.Z, 0.f);
+					const FVector4 wd = md * ModelMatrix;
+					const float dirLen = sqrtf(wd.X * wd.X + wd.Y * wd.Y + wd.Z * wd.Z);
+					if (dirLen > 1e-8f && LocalBest < D3D11_FLOAT32_MAX * 0.5f)
+						CutoffT = LocalBest / dirLen;
+				}
+
+				MBVH->TraverseFrontToBack(ModelRay, CutoffT,
+					[&](int32 TriIndex)
+					{
+						auto fetch = [&](int v)->FVector
+							{
+								if (Indices)
+								{
+									const int32 i = (*Indices)[TriIndex * 3 + v];
+									return (*Vertices)[i].Position;
+								}
+								else
+								{
+									return (*Vertices)[TriIndex * 3 + v].Position;
+								}
+							};
+
+						const FVector v0 = fetch(0);
+						const FVector v1 = fetch(1);
+						const FVector v2 = fetch(2);
+
+						float Dist = LocalBest;
+						if (IsRayTriangleCollided(InActiveCamera, ModelRay, v0, v1, v2, ModelMatrix, &Dist))
+						{
+							if (Dist < LocalBest)
+							{
+								LocalBest = Dist;
+								*ShortestDistance = Dist;
+								bHit = true;
+							}
+						}
+					});
+
+				return bHit;
+			}
+		}
+	}
+
+	// 공유 BVH가 없으면 기존 전체-삼각형 검사로 폴백
 	const uint32 NumVertices = Primitive->GetNumVertices();
 	const uint32 NumIndices = Primitive->GetNumIndices();
-
 	const TArray<FNormalVertex>* Vertices = Primitive->GetVerticesData();
 	const TArray<uint32>* Indices = Primitive->GetIndicesData();
 
-	float Distance = D3D11_FLOAT32_MAX; //Distance 초기화
-	bool bIsHit = false;
-
+	float Distance = D3D11_FLOAT32_MAX;
+	bool bAnyHit = false;
 	const int32 NumTriangles = (NumIndices > 0) ? (NumIndices / 3) : (NumVertices / 3);
 
-	for (int32 TriIndex = 0; TriIndex < NumTriangles; TriIndex++) //삼각형 단위로 Vertex 위치정보 읽음
+	for (int32 TriIndex = 0; TriIndex < NumTriangles; ++TriIndex)
 	{
-		FVector TriangleVertices[3];
-
-		// 인덱스 버퍼 사용 여부에 따라 정점 구성
+		FVector v0, v1, v2;
 		if (Indices)
 		{
-			TriangleVertices[0] = (*Vertices)[(*Indices)[TriIndex * 3 + 0]].Position;
-			TriangleVertices[1] = (*Vertices)[(*Indices)[TriIndex * 3 + 1]].Position;
-			TriangleVertices[2] = (*Vertices)[(*Indices)[TriIndex * 3 + 2]].Position;
+			v0 = (*Vertices)[(*Indices)[TriIndex * 3 + 0]].Position;
+			v1 = (*Vertices)[(*Indices)[TriIndex * 3 + 1]].Position;
+			v2 = (*Vertices)[(*Indices)[TriIndex * 3 + 2]].Position;
 		}
 		else
 		{
-			TriangleVertices[0] = (*Vertices)[TriIndex * 3 + 0].Position;
-			TriangleVertices[1] = (*Vertices)[TriIndex * 3 + 1].Position;
-			TriangleVertices[2] = (*Vertices)[TriIndex * 3 + 2].Position;
+			v0 = (*Vertices)[TriIndex * 3 + 0].Position;
+			v1 = (*Vertices)[TriIndex * 3 + 1].Position;
+			v2 = (*Vertices)[TriIndex * 3 + 2].Position;
 		}
 
-		if (IsRayTriangleCollided(InActiveCamera, ModelRay, TriangleVertices[0], TriangleVertices[1], TriangleVertices[2], ModelMatrix, &Distance)) //Ray와 삼각형이 충돌하면 거리 비교 후 최단거리 갱신
+		if (IsRayTriangleCollided(InActiveCamera, ModelRay, v0, v1, v2, ModelMatrix, &Distance))
 		{
-			bIsHit = true;
+			bAnyHit = true;
 			if (Distance < *ShortestDistance)
 			{
 				*ShortestDistance = Distance;
@@ -237,7 +298,7 @@ bool UObjectPicker::IsRayPrimitiveCollided(UCamera* InActiveCamera, const FRay& 
 		}
 	}
 
-	return bIsHit;
+	return bAnyHit;
 }
 
 bool UObjectPicker::IsRayTriangleCollided(UCamera* InActiveCamera, const FRay& Ray, const FVector& Vertex1, const FVector& Vertex2, const FVector& Vertex3,
@@ -271,6 +332,12 @@ bool UObjectPicker::IsRayTriangleCollided(UCamera* InActiveCamera, const FRay& R
 		return false;
 	}
 
+	// Back-face culling
+	// - Det >= 0 이면 뒷면(법선이 레이와 같은 방향)
+	if (Determinant >= 0.0f)
+	{
+		return false;
+	}
 
 	float V = Result.Dot(CrossE2Ray) / Determinant; //cramer's rule로 해를 구했음. 이게 0미만 1초과면 충돌하지 않음.
 

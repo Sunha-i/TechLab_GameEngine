@@ -4,7 +4,7 @@
 #include "Physics/Public/AABB.h"
 #include "Component/Public/PrimitiveComponent.h"
 
-class FBVH
+class FSceneBVH
 {
 public:
 	// 인풋: 씬의 Primitive 포인터 목록 (월드 AABB는 UPrimitiveComponent에서 가져옴)

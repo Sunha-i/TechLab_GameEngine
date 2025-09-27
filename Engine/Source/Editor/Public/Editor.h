@@ -6,7 +6,7 @@
 #include "Editor/Public/ObjectPicker.h"
 #include "Editor/Public/BatchLines.h"
 #include "Editor/Public/SplitterWindow.h"
-#include "Utility/Public/BVH.h"
+#include "Utility/Public/SceneBVH.h"
 
 class UPrimitiveComponent;
 class FViewportClient;
@@ -101,11 +101,11 @@ private:
 	float TargetLeftRatio = 0.5f;
 	float TargetRightRatio = 0.5f;
 
-	// BVH 캐시
-	FBVH   SceneBVH{};
-	int64  SceneBVHLastCount = 0;
-	int64  SceneBVHRefitTick = 0;
-	bool   bPickingWarmed = false;
+	// Scene BVH 캐시
+	FSceneBVH SceneBVH{};
+	int64 SceneBVHLastCount = 0;
+	int64 SceneBVHRefitTick = 0;
+	bool bPickingWarmed = false;
 
 	// 드래그 동안 누적되는 더티 프리미티브 큐
 	TArray<UPrimitiveComponent*> PendingDirtyPrims;
