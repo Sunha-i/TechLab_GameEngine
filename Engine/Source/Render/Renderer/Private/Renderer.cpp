@@ -294,48 +294,42 @@ void URenderer::RenderBegin() const
  */
 void URenderer::RenderLevel(UCamera* InCurrentCamera)
 {
-	// Level 없으면 Early Return
-	ULevel* CurrentLevel = ULevelManager::GetInstance().GetCurrentLevel();
-	if (!CurrentLevel)
-		return;
+    // Level 없으면 Early Return
+    ULevel* CurrentLevel = ULevelManager::GetInstance().GetCurrentLevel();
+    if (!CurrentLevel)
+        return;
 
 	// Frustum Culling Test
-	FFrustum ViewFrustum = InCurrentCamera->GetViewFrustum();
-	TArray<UPrimitiveComponent*> VisibleComponents = CurrentLevel->GetLevelOctree().QueryFrustum(ViewFrustum);
-	UE_LOG("Renderer: 기본 Frustum Culling - %zu개 오브젝트 렌더링", VisibleComponents.size());
+    FFrustum ViewFrustum = InCurrentCamera->GetViewFrustum();
+    TArray<UPrimitiveComponent*> VisiblePrimitives = CurrentLevel->GetLevelOctree().QueryFrustum(ViewFrustum);
+    UE_LOG("Renderer: Frustum Culling - %zu개 메인 오브젝트 렌더링", VisiblePrimitives.size());
+
+	// Get view mode from editor
+    const EViewModeIndex ViewMode = ULevelManager::GetInstance().GetEditor()->GetViewMode();
 
 	// Render Primitive
-	TObjectPtr<UBillBoardComponent> BillBoard = nullptr;
-	for (auto& PrimitiveComponent : VisibleComponents)
-	{
-		// Get view mode from editor
-		FRenderState RenderState = PrimitiveComponent->GetRenderState();
-		const EViewModeIndex ViewMode = ULevelManager::GetInstance().GetEditor()->GetViewMode();
-		if (ViewMode == EViewModeIndex::VMI_Wireframe)
-		{
-			RenderState.CullMode = ECullMode::None;
-			RenderState.FillMode = EFillMode::WireFrame;
-		}
-		ID3D11RasterizerState* LoadedRasterizerState = GetRasterizerState(RenderState);
+	for (auto& PrimitiveComponent : VisiblePrimitives)
+    {
+        if (!PrimitiveComponent || !PrimitiveComponent->IsVisible()) continue;
 
-		switch (PrimitiveComponent->GetPrimitiveType())
-		{
-		case EPrimitiveType::BillBoard:
-			BillBoard = Cast<UBillBoardComponent>(PrimitiveComponent);
-			break;
-		case EPrimitiveType::StaticMesh:
-			RenderStaticMesh(Cast<UStaticMeshComponent>(PrimitiveComponent), LoadedRasterizerState);
-			break;
-		default:
-			RenderPrimitiveDefault(PrimitiveComponent, LoadedRasterizerState);
-			break;
-		}
-	}
+        FRenderState RenderState = PrimitiveComponent->GetRenderState();
+        if (ViewMode == EViewModeIndex::VMI_Wireframe)
+        {
+            RenderState.CullMode = ECullMode::None;
+            RenderState.FillMode = EFillMode::WireFrame;
+        }
+        ID3D11RasterizerState* LoadedRasterizerState = GetRasterizerState(RenderState);
 
-	if (BillBoard)
-	{
-		RenderBillboard(BillBoard, InCurrentCamera);
-	}
+        switch (PrimitiveComponent->GetPrimitiveType())
+        {
+            case EPrimitiveType::StaticMesh:
+                RenderStaticMesh(Cast<UStaticMeshComponent>(PrimitiveComponent), LoadedRasterizerState);
+                break;
+            default:
+                RenderPrimitiveDefault(PrimitiveComponent, LoadedRasterizerState);
+                break;
+        }
+    }
 }
 
 /**

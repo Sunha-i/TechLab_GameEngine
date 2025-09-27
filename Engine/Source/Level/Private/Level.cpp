@@ -123,6 +123,10 @@ void ULevel::Init()
 				UPrimitiveComponent* PrimitiveComponent = Cast<UPrimitiveComponent>(Component);
 				if (!PrimitiveComponent) continue;
 
+				// 빌보드 컴포넌트는 Octree에 삽입하지 않음
+				if (PrimitiveComponent->GetPrimitiveType() == EPrimitiveType::BillBoard)
+					continue;
+
 				FVector Min, Max;
 				PrimitiveComponent->GetWorldAABB(Min, Max);
 				FAABB WorldBounds(Min, Max);
