@@ -53,14 +53,29 @@ void FBVH::Build(const TArray<UPrimitiveComponent*>& InPrimitives)
 	BuildRecursive(Indices.data(), static_cast<int64>(NumPrimitives));
 }
 
+static inline void ExpandMinMax(FVector& MIn, FVector& Mx, const FAABB& A)
+{
+	MIn.X = std::min(MIn.X, A.Min.X); MIn.Y = std::min(MIn.Y, A.Min.Y); MIn.Z = std::min(MIn.Z, A.Min.Z);
+	Mx.X = std::max(Mx.X, A.Max.X); Mx.Y = std::max(Mx.Y, A.Max.Y); Mx.Z = std::max(Mx.Z, A.Max.Z);
+}
+
+float FBVH::SurfaceArea(const FAABB& B)
+{
+	const FVector E = B.Max - B.Min;
+	const float Ex = std::max(0.f, E.X);
+	const float Ey = std::max(0.f, E.Y);
+	const float Ez = std::max(0.f, E.Z);
+	return 2.0f * (Ex * Ey + Ey * Ez + Ez * Ex);
+}
+
 int64 FBVH::BuildRecursive(int64* IndexPtr, int64 Count)
 {
-	// 새 노드 생성 (부모는 이후에 채움)
+	// 새 노드 생성
 	const int64 NodeIndex = static_cast<int64>(Nodes.size());
 	Nodes.emplace_back();
 	Parent.push_back(-1);
 
-	// 현재 서브셋의 AABB 결합
+	// 현재 서브셋의 Bounds 계산
 	FVector BMin(std::numeric_limits<float>::infinity(),
 		std::numeric_limits<float>::infinity(),
 		std::numeric_limits<float>::infinity());
@@ -70,63 +85,262 @@ int64 FBVH::BuildRecursive(int64* IndexPtr, int64 Count)
 	for (int64 I = 0; I < Count; ++I)
 	{
 		const FAABB& Aabb = PrimBounds[IndexPtr[I]];
-		BMin.X = std::min(BMin.X, Aabb.Min.X); BMin.Y = std::min(BMin.Y, Aabb.Min.Y); BMin.Z = std::min(BMin.Z, Aabb.Min.Z);
-		BMax.X = std::max(BMax.X, Aabb.Max.X); BMax.Y = std::max(BMax.Y, Aabb.Max.Y); BMax.Z = std::max(BMax.Z, Aabb.Max.Z);
+		ExpandMinMax(BMin, BMax, Aabb);
 	}
 
-	// 리프 조건: 소수의 프리미티브 보유
-	if (Count <= 4)
+	// 리프 조건
+	constexpr int32 LeafMax = 4; // 필요시 튜닝(2~8)
+	if (Count <= LeafMax)
 	{
 		FNode& NodeRef = Nodes[NodeIndex];
 		NodeRef.Bounds = FAABB(BMin, BMax);
-		NodeRef.Start = static_cast<int64>(IndexPtr - Indices.data()); // 현재 슬라이스 시작 오프셋
+		NodeRef.Start = static_cast<int64>(IndexPtr - Indices.data());
 		NodeRef.Count = Count;
 		NodeRef.Left = -1;
 		NodeRef.Right = -1;
 
-		// 프리미티브 → 리프 매핑 기록
 		for (int64 I = 0; I < Count; ++I)
 		{
-			const int64 PrimIdx = Indices[NodeRef.Start + I];
-			PrimToLeaf[PrimIdx] = NodeIndex;
+			const int64 P = Indices[NodeRef.Start + I];
+			PrimToLeaf[P] = NodeIndex;
 		}
 		return NodeIndex;
 	}
 
-	// 내부 노드: 가장 긴 축 기준으로 분할
-	const FVector Extent = BMax - BMin;
-	int64 Axis = 0;
-	if (Extent.Y > Extent.X) Axis = 1;
-	if (Extent.Z > ((Axis == 0) ? Extent.X : Extent.Y)) Axis = 2;
+	// 1) centroid AABB 계산
+	FVector CMin(std::numeric_limits<float>::infinity(),
+		std::numeric_limits<float>::infinity(),
+		std::numeric_limits<float>::infinity());
+	FVector CMax(-std::numeric_limits<float>::infinity(),
+		-std::numeric_limits<float>::infinity(),
+		-std::numeric_limits<float>::infinity());
+	for (int64 I = 0; I < Count; ++I)
+	{
+		const FAABB& A = PrimBounds[IndexPtr[I]];
+		const FVector C{ (A.Min.X + A.Max.X) * 0.5f,
+						 (A.Min.Y + A.Max.Y) * 0.5f,
+						 (A.Min.Z + A.Max.Z) * 0.5f };
+		CMin.X = std::min(CMin.X, C.X); CMin.Y = std::min(CMin.Y, C.Y); CMin.Z = std::min(CMin.Z, C.Z);
+		CMax.X = std::max(CMax.X, C.X); CMax.Y = std::max(CMax.Y, C.Y); CMax.Z = std::max(CMax.Z, C.Z);
+	}
 
-	const float Mid = ((Axis == 0 ? (BMin.X + BMax.X)
-		: (Axis == 1 ? (BMin.Y + BMax.Y) : (BMin.Z + BMax.Z)))) * 0.5f;
+	const FVector CExt = CMax - CMin;
+	const bool bDegenerate =
+		(CExt.X <= 1e-6f) && (CExt.Y <= 1e-6f) && (CExt.Z <= 1e-6f);
 
-	auto GetCenter = [&](int64 Idx)->float {
+	// 2) Binned SAH
+	constexpr int32 BinCount = 32; // 필요시 12~32로 튜닝
+	int64 BestAxis = -1;
+	int32 BestSplitBin = -1;
+	float BestCost = std::numeric_limits<float>::infinity();
+
+	// 부모 표면적(정규화에 쓰일 수 있으나 비교엔 필요 없음)
+	FAABB ParentBox(BMin, BMax);
+	const float ParentSA = std::max(1e-12f, SurfaceArea(ParentBox));
+
+	auto TryAxis = [&](int Axis)
+		{
+			// 축의 extent가 0이면 무의미
+			const float Ext =
+				(Axis == 0 ? CExt.X : (Axis == 1 ? CExt.Y : CExt.Z));
+			if (Ext <= 1e-6f) return;
+
+			// bin 누적
+			int32 Counts[BinCount] = { 0 };
+			FVector BinMin[BinCount];
+			FVector BinMax[BinCount];
+			for (int32 b = 0; b < BinCount; ++b)
+			{
+				BinMin[b] = FVector(std::numeric_limits<float>::infinity(),
+					std::numeric_limits<float>::infinity(),
+					std::numeric_limits<float>::infinity());
+				BinMax[b] = FVector(-std::numeric_limits<float>::infinity(),
+					-std::numeric_limits<float>::infinity(),
+					-std::numeric_limits<float>::infinity());
+			}
+
+			const float InvExt = 1.0f / Ext;
+			for (int64 I = 0; I < Count; ++I)
+			{
+				const int64 PrimIdx = IndexPtr[I];
+				const FAABB& A = PrimBounds[PrimIdx];
+				const FVector C{ (A.Min.X + A.Max.X) * 0.5f,
+								 (A.Min.Y + A.Max.Y) * 0.5f,
+								 (A.Min.Z + A.Max.Z) * 0.5f };
+				const float CAxis = (Axis == 0 ? C.X : (Axis == 1 ? C.Y : C.Z));
+				int32 BinId = static_cast<int32>(((CAxis - (Axis == 0 ? CMin.X : (Axis == 1 ? CMin.Y : CMin.Z))) * InvExt) * BinCount);
+				if (BinId < 0) BinId = 0;
+				if (BinId >= BinCount) BinId = BinCount - 1;
+
+				++Counts[BinId];
+				const FAABB& PB = PrimBounds[PrimIdx];
+				BinMin[BinId].X = std::min(BinMin[BinId].X, PB.Min.X);
+				BinMin[BinId].Y = std::min(BinMin[BinId].Y, PB.Min.Y);
+				BinMin[BinId].Z = std::min(BinMin[BinId].Z, PB.Min.Z);
+				BinMax[BinId].X = std::max(BinMax[BinId].X, PB.Max.X);
+				BinMax[BinId].Y = std::max(BinMax[BinId].Y, PB.Max.Y);
+				BinMax[BinId].Z = std::max(BinMax[BinId].Z, PB.Max.Z);
+			}
+
+			// prefix/suffix로 각 split 비용 계산
+			int32 LeftCount[BinCount] = { 0 };
+			FAABB LeftBox[BinCount] = {
+				FAABB(FVector(std::numeric_limits<float>::infinity(),
+							  std::numeric_limits<float>::infinity(),
+							  std::numeric_limits<float>::infinity()),
+					  FVector(-std::numeric_limits<float>::infinity(),
+							  -std::numeric_limits<float>::infinity(),
+							  -std::numeric_limits<float>::infinity()))
+			};
+			for (int32 b = 0; b < BinCount; ++b)
+			{
+				if (b == 0)
+				{
+					LeftCount[b] = Counts[b];
+					LeftBox[b] = FAABB(BinMin[b], BinMax[b]);
+				}
+				else
+				{
+					LeftCount[b] = LeftCount[b - 1] + Counts[b];
+					FVector LMn = LeftBox[b - 1].Min;
+					FVector LMx = LeftBox[b - 1].Max;
+					FAABB Add(BinMin[b], BinMax[b]);
+					ExpandMinMax(LMn, LMx, Add);
+					LeftBox[b] = FAABB(LMn, LMx);
+				}
+			}
+
+			int32 RightCount[BinCount] = { 0 };
+			FAABB RightBox[BinCount] = {
+				FAABB(FVector(std::numeric_limits<float>::infinity(),
+							  std::numeric_limits<float>::infinity(),
+							  std::numeric_limits<float>::infinity()),
+					  FVector(-std::numeric_limits<float>::infinity(),
+							  -std::numeric_limits<float>::infinity(),
+							  -std::numeric_limits<float>::infinity()))
+			};
+			for (int32 b = BinCount - 1; b >= 0; --b)
+			{
+				if (b == BinCount - 1)
+				{
+					RightCount[b] = Counts[b];
+					RightBox[b] = FAABB(BinMin[b], BinMax[b]);
+				}
+				else
+				{
+					RightCount[b] = RightCount[b + 1] + Counts[b];
+					FVector RMn = RightBox[b + 1].Min;
+					FVector RMx = RightBox[b + 1].Max;
+					FAABB Add(BinMin[b], BinMax[b]);
+					ExpandMinMax(RMn, RMx, Add);
+					RightBox[b] = FAABB(RMn, RMx);
+				}
+			}
+
+			// split은 bin 경계 사이(0..BinCount-2)에서 평가
+			for (int32 s = 0; s < BinCount - 1; ++s)
+			{
+				const int32 NL = LeftCount[s];
+				const int32 NR = RightCount[s + 1];
+				if (NL == 0 || NR == 0) continue;
+
+				const float SAL = SurfaceArea(LeftBox[s]);
+				const float SAR = SurfaceArea(RightBox[s + 1]);
+
+				// 정규화하지 않아도 상대 비교 가능
+				const float Cost = SAL * NL + SAR * NR;
+
+				if (Cost < BestCost)
+				{
+					BestCost = Cost;
+					BestAxis = Axis;
+					BestSplitBin = s;
+				}
+			}
+		};
+
+	if (!bDegenerate)
+	{
+		TryAxis(0);
+		TryAxis(1);
+		TryAxis(2);
+	}
+
+	// 3) 분할 불가/이득 없음 → leaf 또는 fallback
+	if (BestAxis < 0 || BestSplitBin < 0)
+	{
+		// Fallback: 가장 긴 축 기준 median split
+		const FVector Ext = BMax - BMin;
+		int64 Axis = 0;
+		if (Ext.Y > Ext.X) Axis = 1;
+		if (Ext.Z > ((Axis == 0) ? Ext.X : Ext.Y)) Axis = 2;
+
+		const float Mid = ((Axis == 0 ? (BMin.X + BMax.X)
+			: (Axis == 1 ? (BMin.Y + BMax.Y) : (BMin.Z + BMax.Z)))) * 0.5f;
+
+		auto GetCenter = [&](int64 Idx)->float {
+			const FAABB& A = PrimBounds[Idx];
+			return Axis == 0 ? (A.Min.X + A.Max.X) * 0.5f
+				: Axis == 1 ? (A.Min.Y + A.Max.Y) * 0.5f
+				: (A.Min.Z + A.Max.Z) * 0.5f;
+			};
+
+		int64 LeftCountMedian = 0;
+		for (int64 I = 0; I < Count; ++I)
+		{
+			if (GetCenter(IndexPtr[I]) < Mid)
+				std::swap(IndexPtr[I], IndexPtr[LeftCountMedian++]);
+		}
+		if (LeftCountMedian == 0 || LeftCountMedian == Count)
+			LeftCountMedian = Count / 2;
+
+		const int64 L = BuildRecursive(IndexPtr, LeftCountMedian);
+		const int64 R = BuildRecursive(IndexPtr + LeftCountMedian, Count - LeftCountMedian);
+
+		Parent[L] = NodeIndex;
+		Parent[R] = NodeIndex;
+
+		FNode& NodeRef = Nodes[NodeIndex];
+		NodeRef.Left = L;
+		NodeRef.Right = R;
+		NodeRef.Start = 0;
+		NodeRef.Count = 0;
+		NodeRef.Bounds = FAABB(BMin, BMax);
+		return NodeIndex;
+	}
+
+	// 4) SAH 선택 결과로 파티션 (bestAxis, bestSplitBin)
+	const float AxisCMin = (BestAxis == 0 ? CMin.X : (BestAxis == 1 ? CMin.Y : CMin.Z));
+	const float AxisExt = (BestAxis == 0 ? CExt.X : (BestAxis == 1 ? CExt.Y : CExt.Z));
+	const float BinSize = AxisExt / static_cast<float>(BinCount);
+	const float SplitPos = AxisCMin + BinSize * static_cast<float>(BestSplitBin + 1);
+
+	auto GetCenterAxis = [&](int64 Idx)->float {
 		const FAABB& A = PrimBounds[Idx];
-		return Axis == 0 ? (A.Min.X + A.Max.X) * 0.5f
-			: Axis == 1 ? (A.Min.Y + A.Max.Y) * 0.5f
+		return BestAxis == 0 ? (A.Min.X + A.Max.X) * 0.5f
+			: BestAxis == 1 ? (A.Min.Y + A.Max.Y) * 0.5f
 			: (A.Min.Z + A.Max.Z) * 0.5f;
 		};
 
-	// 파티션(편향 방지 보정 포함)
 	int64 LeftCount = 0;
 	for (int64 I = 0; I < Count; ++I)
-		if (GetCenter(IndexPtr[I]) < Mid)
+	{
+		if (GetCenterAxis(IndexPtr[I]) < SplitPos)
 			std::swap(IndexPtr[I], IndexPtr[LeftCount++]);
-	if (LeftCount == 0 || LeftCount == Count) LeftCount = Count / 2;
+	}
+	if (LeftCount == 0 || LeftCount == Count)
+		LeftCount = Count / 2; // 안전 보정
 
-	// 자식 재귀 빌드
-	const int64 LeftChild = BuildRecursive(IndexPtr, LeftCount);
-	const int64 RightChild = BuildRecursive(IndexPtr + LeftCount, Count - LeftCount);
+	// 5) 재귀
+	const int64 L = BuildRecursive(IndexPtr, LeftCount);
+	const int64 R = BuildRecursive(IndexPtr + LeftCount, Count - LeftCount);
 
-	// 부모-자식 연결 및 내부 노드 데이터 설정
-	Parent[LeftChild] = NodeIndex;
-	Parent[RightChild] = NodeIndex;
+	Parent[L] = NodeIndex;
+	Parent[R] = NodeIndex;
 
 	FNode& NodeRef = Nodes[NodeIndex];
-	NodeRef.Left = LeftChild;
-	NodeRef.Right = RightChild;
+	NodeRef.Left = L;
+	NodeRef.Right = R;
 	NodeRef.Start = 0;
 	NodeRef.Count = 0;
 	NodeRef.Bounds = FAABB(BMin, BMax);

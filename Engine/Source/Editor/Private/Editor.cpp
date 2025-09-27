@@ -618,10 +618,90 @@ UPrimitiveComponent* UEditor::PickPrimitiveUsingBVH(UCamera* InCamera, const FRa
 		return nullptr;
 	}
 
-	float DummyDistance = -1.0f;
-	float* DistancePtr = OutDistance ? OutDistance : &DummyDistance;
+	// 1) 후보 AABB의 TMin(레이 진입 거리) 계산
+	auto RayAabbTmin = [&](const FAABB& B)->float
+		{
+			float TMin = 0.f, TMax = std::numeric_limits<float>::max();
 
-	return ObjectPicker.PickPrimitive(InCamera, WorldRay, Candidate, DistancePtr);
+			const float O[3] = { WorldRay.Origin.X, WorldRay.Origin.Y, WorldRay.Origin.Z };
+			const float D[3] = { WorldRay.Direction.X, WorldRay.Direction.Y, WorldRay.Direction.Z };
+			const float BMin[3] = { B.Min.X, B.Min.Y, B.Min.Z };
+			const float BMax[3] = { B.Max.X, B.Max.Y, B.Max.Z };
+
+			for (int I = 0; I < 3; ++I)
+			{
+				const float InvD = (fabsf(D[I]) > 1e-8f) ? 1.0f / D[I] : std::numeric_limits<float>::infinity();
+				float T0 = (BMin[I] - O[I]) * InvD;
+				float T1 = (BMax[I] - O[I]) * InvD;
+				if (T0 > T1)
+				{
+					std::swap(T0, T1);
+				}
+
+				TMin = std::max(TMin, T0);
+				TMax = std::min(TMax, T1);
+
+				if (TMax < TMin)
+				{
+					return std::numeric_limits<float>::infinity();
+				}
+			}
+			return TMin;
+		};
+
+	TArray<float> CandidateTmins;
+	CandidateTmins.resize(Candidate.size());
+	for (int64 I = 0; I < static_cast<int64>(Candidate.size()); ++I)
+	{
+		FVector Mn, Mx;
+		Candidate[I]->GetWorldAABB(Mn, Mx);
+		CandidateTmins[I] = RayAabbTmin(FAABB(Mn, Mx));
+	}
+
+	// 2) TMin 오름차순 정렬(인덱스 기반)
+	TArray<int64> Order;
+	Order.resize(Candidate.size());
+	for (int64 I = 0; I < static_cast<int64>(Candidate.size()); ++I)
+	{
+		Order[I] = I;
+	}
+
+	std::sort(Order.begin(), Order.end(),
+		[&](int64 a, int64 b) { return CandidateTmins[a] < CandidateTmins[b]; });
+
+	// 3) 가까운 후보부터 좁은단계 검사 + 조기 종료
+	float BestDist = std::numeric_limits<float>::infinity();
+	UPrimitiveComponent* BestPrim = nullptr;
+
+	for (int64 Idx : Order)
+	{
+		// 다음 후보가 현재 bestDist보다 멀리서 시작하면 더 볼 필요 없음
+		if (CandidateTmins[Idx] > BestDist)
+		{
+			break;
+		}
+
+		// Single-candidate 호출로 좁은단계 수행
+		TArray<UPrimitiveComponent*> Single;
+		Single.push_back(Candidate[Idx]);
+
+		float Dis = BestDist; // 내부에서 더 멀면 무시되도록 현재 best로 초기화
+		if (UPrimitiveComponent* Hit = ObjectPicker.PickPrimitive(InCamera, WorldRay, Single, &Dis))
+		{
+			if (Dis < BestDist)
+			{
+				BestDist = Dis;
+				BestPrim = Hit;
+			}
+		}
+	}
+
+	if (OutDistance)
+	{
+		*OutDistance = (BestPrim ? BestDist : -1.0f);
+	}
+
+	return BestPrim;
 }
 
 FVector UEditor::GetGizmoDragLocation(UCamera* InActiveCamera, FRay& WorldRay)

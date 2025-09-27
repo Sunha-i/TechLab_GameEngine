@@ -4,7 +4,6 @@
 #include "Physics/Public/AABB.h"
 #include "Component/Public/PrimitiveComponent.h"
 
-// 매우 단순한 SAH 없이 median split 기반 BVH
 class FBVH
 {
 public:
@@ -48,6 +47,9 @@ private:
 	TArray<int64> Parent;                    // 각 노드의 부모 인덱스 (루트는 -1)
 	TArray<int64> PrimToLeaf;                // 각 프리미티브가 속한 leaf 노드 인덱스
 	TMap<UPrimitiveComponent*, int64> PrimIndexMap; // 포인터→인덱스
+
+	// SAH 보조: AABB 표면적
+	static float SurfaceArea(const FAABB& B);
 
 	int64 BuildRecursive(int64* IndexPtr, int64 Count);
 
