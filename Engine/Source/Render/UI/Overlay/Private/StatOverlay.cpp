@@ -69,6 +69,7 @@ void UStatOverlay::Render()
 	if (IsStatEnabled(EStatType::FPS))		{ RenderFPS(); }
 	if (IsStatEnabled(EStatType::Memory))	{ RenderMemory(); }
 	if (IsStatEnabled(EStatType::Picking))  { RenderPicking(); }
+	if (IsStatEnabled(EStatType::BVH))      { RenderBVH(); }
 
 	D2DRenderTarget->EndDraw();
 }
@@ -152,6 +153,29 @@ void UStatOverlay::RenderPicking()
 	char buf[128];
 	sprintf_s(buf, sizeof(buf), "Picking Time %.3f ms : Num Attempts %u : Accumulated Time %.3f ms",
 		LastMs, Count, TotalMs);
+	RenderText(buf, OverlayX, OverlayY + OffsetY, 0.5f, 0.75f, 1.0f);
+}
+
+void UStatOverlay::RenderBVH()
+{
+	const TStatId StatId = GetPreciseTestStatId();
+
+	const uint32 PreciseCount = FThreadStats::GetCount(StatId);
+	const double PreciseAvgMs = FThreadStats::GetAverageMilliseconds(StatId);
+
+	const TStatId RayAABBStatId = GetRayAABBStatId();
+
+	const uint32 AABBCount = FThreadStats::GetCount(RayAABBStatId);
+	const double AABBAvgMs = FThreadStats::GetAverageMilliseconds(RayAABBStatId);
+
+	float OffsetY = 0.0f;
+	if (IsStatEnabled(EStatType::FPS))    OffsetY += 20.0f;
+	if (IsStatEnabled(EStatType::Memory)) OffsetY += 20.0f;
+	if (IsStatEnabled(EStatType::Picking)) OffsetY += 20.0f;
+
+	char buf[128];
+	sprintf_s(buf, sizeof(buf), "BVH Traversal: AABB Tests %u (%.3f ms avg), Precise Tests %u (%.3f ms avg)",
+		AABBCount, AABBAvgMs, PreciseCount, PreciseAvgMs);
 	RenderText(buf, OverlayX, OverlayY + OffsetY, 0.5f, 0.75f, 1.0f);
 }
 

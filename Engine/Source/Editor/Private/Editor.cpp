@@ -594,6 +594,8 @@ void UEditor::EnsureBVHUpToDate(ULevel* InLevel)
 
 		PendingDirtyPrims.clear();
 		SceneBVHRefitTick = 0;
+		bPickingWarmed = true;
+
 		return;
 	}
 
@@ -611,99 +613,71 @@ void UEditor::EnsureBVHUpToDate(ULevel* InLevel)
 	{
 		SceneBVH.Refit();
 	}
+
+	// 4) 빌드 직후 프레임에서 카메라 생겼으면 피킹 워밍업
+	if (!bPickingWarmed)
+	{
+		if (FViewport* ViewportClient = URenderer::GetInstance().GetViewportClient())
+		{
+			if (UCamera* ActiveCamera = ViewportClient->GetActiveCamera())
+			{
+				PrewarmPicking(InLevel, ActiveCamera);
+			}
+		}
+	}
+}
+
+void UEditor::PrewarmPicking(ULevel* InLevel, UCamera* InCamera)
+{
+	if (!InLevel || !InCamera)
+	{
+		return;
+	}
+
+	// 화면 중앙 레이(또는 카메라 전방)로 워밍
+	FRay Ray = InCamera->ConvertToWorldRay(0.0f, 0.0f);
+
+	float BestDist = std::numeric_limits<float>::infinity();
+	UPrimitiveComponent* BestPrim = nullptr;
+
+	// 좁은단계까지 실제 경로 워밍(결과는 무시)
+	auto PreciseTest = [&](UPrimitiveComponent* Prim, float& InOutHitDist) -> bool
+		{
+			float Dist = InOutHitDist;
+			const bool bHit = ObjectPicker.PickPrimitive(InCamera, Ray, Prim, &Dist);
+			if (bHit && Dist < InOutHitDist) { InOutHitDist = Dist; }
+			return bHit;
+		};
+
+	SceneBVH.TraverseFrontToBackFirstHit(Ray, BestDist, BestPrim, PreciseTest);
+
+	bPickingWarmed = true;
 }
 
 UPrimitiveComponent* UEditor::PickPrimitiveUsingBVH(UCamera* InCamera, const FRay& WorldRay, ULevel* InLevel, float* OutDistance)
 {
-	// 안전장치: 혹시라도 선행 갱신이 안 됐다면 여기서 한 번 더 맞춤
+	// 선행 갱신
 	EnsureBVHUpToDate(InLevel);
 
-	TArray<UPrimitiveComponent*> Candidate;
-	SceneBVH.QueryRay(WorldRay, Candidate);
-
-	if (Candidate.empty())
-	{
-		if (OutDistance) *OutDistance = -1.0f;
-		return nullptr;
-	}
-
-	// 1) 후보 AABB의 TMin(레이 진입 거리) 계산
-	auto RayAabbTmin = [&](const FAABB& B)->float
-		{
-			float TMin = 0.f, TMax = std::numeric_limits<float>::max();
-
-			const float O[3] = { WorldRay.Origin.X, WorldRay.Origin.Y, WorldRay.Origin.Z };
-			const float D[3] = { WorldRay.Direction.X, WorldRay.Direction.Y, WorldRay.Direction.Z };
-			const float BMin[3] = { B.Min.X, B.Min.Y, B.Min.Z };
-			const float BMax[3] = { B.Max.X, B.Max.Y, B.Max.Z };
-
-			for (int I = 0; I < 3; ++I)
-			{
-				const float InvD = (fabsf(D[I]) > 1e-8f) ? 1.0f / D[I] : std::numeric_limits<float>::infinity();
-				float T0 = (BMin[I] - O[I]) * InvD;
-				float T1 = (BMax[I] - O[I]) * InvD;
-				if (T0 > T1)
-				{
-					std::swap(T0, T1);
-				}
-
-				TMin = std::max(TMin, T0);
-				TMax = std::min(TMax, T1);
-
-				if (TMax < TMin)
-				{
-					return std::numeric_limits<float>::infinity();
-				}
-			}
-			return TMin;
-		};
-
-	TArray<float> CandidateTmins;
-	CandidateTmins.resize(Candidate.size());
-	for (int64 I = 0; I < static_cast<int64>(Candidate.size()); ++I)
-	{
-		FVector Mn, Mx;
-		Candidate[I]->GetWorldAABB(Mn, Mx);
-		CandidateTmins[I] = RayAabbTmin(FAABB(Mn, Mx));
-	}
-
-	// 2) TMin 오름차순 정렬(인덱스 기반)
-	TArray<int64> Order;
-	Order.resize(Candidate.size());
-	for (int64 I = 0; I < static_cast<int64>(Candidate.size()); ++I)
-	{
-		Order[I] = I;
-	}
-
-	std::sort(Order.begin(), Order.end(),
-		[&](int64 a, int64 b) { return CandidateTmins[a] < CandidateTmins[b]; });
-
-	// 3) 가까운 후보부터 좁은단계 검사 + 조기 종료
+	// front-to-back 트래버설 중에 바로 정밀 검사
 	float BestDist = std::numeric_limits<float>::infinity();
 	UPrimitiveComponent* BestPrim = nullptr;
 
-	for (int64 Idx : Order)
-	{
-		// 다음 후보가 현재 bestDist보다 멀리서 시작하면 더 볼 필요 없음
-		if (CandidateTmins[Idx] > BestDist)
+	// 좁은단계 람다: 한 프리미티브에 대해서만 정밀 검사 수행
+	auto PreciseTest = [&](UPrimitiveComponent* Prim, float& InOutHitDist) -> bool
 		{
-			break;
-		}
+			FScopeCycleCounter Counter(GetPreciseTestStatId());
 
-		// Single-candidate 호출로 좁은단계 수행
-		TArray<UPrimitiveComponent*> Single;
-		Single.push_back(Candidate[Idx]);
-
-		float Dis = BestDist; // 내부에서 더 멀면 무시되도록 현재 best로 초기화
-		if (UPrimitiveComponent* Hit = ObjectPicker.PickPrimitive(InCamera, WorldRay, Single, &Dis))
-		{
-			if (Dis < BestDist)
+			float Dist = InOutHitDist; // 현재 bestDist로 초기화
+			if (ObjectPicker.PickPrimitive(InCamera, WorldRay, Prim, &Dist) && Dist < InOutHitDist)
 			{
-				BestDist = Dis;
-				BestPrim = Hit;
+				InOutHitDist = Dist;
+				return true;
 			}
-		}
-	}
+			return false;
+		};
+
+	SceneBVH.TraverseFrontToBackFirstHit(WorldRay, BestDist, BestPrim, PreciseTest);
 
 	if (OutDistance)
 	{

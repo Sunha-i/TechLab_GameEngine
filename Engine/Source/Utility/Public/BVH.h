@@ -24,6 +24,79 @@ public:
 
 	void Clear();
 
+	// front-to-back 트래버설 중 조기 가지치기 + 리프에서 정밀 검사 수행 (std::function 버전)
+	bool TraverseFrontToBackFirstHit(const FRay& Ray, float& InOutBestDist, UPrimitiveComponent*& OutHit, const std::function<bool(UPrimitiveComponent*, float&)>& PreciseTest) const;
+
+	// front-to-back 트래버설 중 조기 가지치기 + 리프에서 정밀 검사 수행 (람다 버전)
+	// - InOutBestDist: 초기에는 +inf, 정밀 히트가 갱신하면 더 작은 값으로 업데이트됨
+    // - PreciseTest: (Primitive, inOutHitDist) -> true/false, true이면 inOutHitDist에 거리 기록
+    // - 반환: 히트 유무
+	template<typename TVisitor>
+	bool TraverseFrontToBackFirstHit(const FRay& Ray,
+		float& InOutBestDist,
+		UPrimitiveComponent*& OutHit,
+		TVisitor&& PreciseTest) const
+	{
+		OutHit = nullptr;
+		if (Nodes.empty()) return false;
+
+		FRayCached Cached{ { Ray.Origin.X, Ray.Origin.Y, Ray.Origin.Z }, { 0,0,0 } };
+		Cached.InvDir[0] = (fabsf(Ray.Direction.X) > 1e-8f) ? 1.0f / Ray.Direction.X : std::numeric_limits<float>::infinity();
+		Cached.InvDir[1] = (fabsf(Ray.Direction.Y) > 1e-8f) ? 1.0f / Ray.Direction.Y : std::numeric_limits<float>::infinity();
+		Cached.InvDir[2] = (fabsf(Ray.Direction.Z) > 1e-8f) ? 1.0f / Ray.Direction.Z : std::numeric_limits<float>::infinity();
+
+		struct FEntry { int64 Index; float TMin; };
+		FEntry Stack[256];
+		int32 SP = 0;
+
+		float RootTMin, RootTMax;
+		if (!RayIntersectsAABB(Cached, Nodes[0].Bounds, RootTMin, RootTMax)) return false;
+		Stack[SP++] = { 0, RootTMin };
+
+		while (SP > 0)
+		{
+			const FEntry Entry = Stack[--SP];
+			if (Entry.TMin > InOutBestDist) continue;
+
+			const FNode& N = Nodes[Entry.Index];
+			if (N.IsLeaf())
+			{
+				for (int64 i = 0; i < N.Count; ++i)
+				{
+					const int64 PrimIdx = Indices[N.Start + i];
+
+					float PTMin, PTMax;
+					if (!RayIntersectsAABB(Cached, PrimBounds[PrimIdx], PTMin, PTMax)) continue;
+					if (PTMin > InOutBestDist) continue;
+
+					UPrimitiveComponent* Prim = Primitives[PrimIdx];
+					float HitDist = InOutBestDist;
+					if (PreciseTest(Prim, HitDist) && HitDist < InOutBestDist)
+					{
+						InOutBestDist = HitDist;
+						OutHit = Prim;
+					}
+				}
+			}
+			else
+			{
+				float LTMin, LTMax, RTMin, RTMax;
+				const bool bHitL = (N.Left >= 0) && RayIntersectsAABB(Cached, Nodes[N.Left].Bounds, LTMin, LTMax) && LTMin <= InOutBestDist;
+				const bool bHitR = (N.Right >= 0) && RayIntersectsAABB(Cached, Nodes[N.Right].Bounds, RTMin, RTMax) && RTMin <= InOutBestDist;
+
+				if (bHitL & bHitR)
+				{
+					// 먼 쪽 먼저 push -> 가까운 쪽이 다음에 먼저 팝됨
+					if (LTMin < RTMin) { Stack[SP++] = { N.Right, RTMin }; Stack[SP++] = { N.Left, LTMin }; }
+					else { Stack[SP++] = { N.Left, LTMin };  Stack[SP++] = { N.Right, RTMin }; }
+				}
+				else if (bHitL) { Stack[SP++] = { N.Left,  LTMin }; }
+				else if (bHitR) { Stack[SP++] = { N.Right, RTMin }; }
+			}
+		}
+		return OutHit != nullptr;
+	}
+
 	size_t GetPrimitiveCount() const { return Primitives.size(); }
 
 private:
@@ -60,6 +133,9 @@ private:
 	};
 
 	bool RayIntersectsAABB(const FRayCached& Ray, const FAABB& Box) const;
+
+	// TMin/TMax까지 계산해 반환
+	bool RayIntersectsAABB(const FRayCached& Ray, const FAABB& Box, float& OutTMin, float& OutTMax) const;
 
 	// 바텀업 리핏
 	void RefitNode(int64 NodeIndex);
