@@ -374,8 +374,6 @@ bool FSceneBVH::RayIntersectsAABB(const FRayCached& Cached, const FAABB& Box) co
 
 bool FSceneBVH::RayIntersectsAABB(const FRayCached& Ray, const FAABB& Box, float& OutTMin, float& OutTMax) const
 {
-	FScopeCycleCounter Counter(GetRayAABBStatId());
-
 	float TMin = 0.f, TMax = std::numeric_limits<float>::max();
 
 	const float BMin[3] = { Box.Min.X, Box.Min.Y, Box.Min.Z };

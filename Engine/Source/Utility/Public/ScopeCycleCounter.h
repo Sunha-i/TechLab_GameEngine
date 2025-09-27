@@ -32,8 +32,8 @@ extern char GStat_Picking_Tag;
 TStatId GetPickingStatId();
 extern char GStat_PreciseTest_Tag;
 TStatId GetPreciseTestStatId();
-extern char GStat_RayAABB_Tag;
-TStatId GetRayAABBStatId();
+extern char GStat_BVHTraverse_Tag;
+TStatId GetBVHTraverseStatId();
 
 /*---------------------------------*/
 

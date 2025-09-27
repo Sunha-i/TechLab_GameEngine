@@ -71,11 +71,11 @@ TStatId GetPreciseTestStatId()
 	return TStatId(&GStat_PreciseTest_Tag, FName("PreciseTest"));
 }
 
-char GStat_RayAABB_Tag = 0;
+char GStat_BVHTraverse_Tag = 0;
 
-TStatId GetRayAABBStatId()
+TStatId GetBVHTraverseStatId()
 {
-	return TStatId(&GStat_RayAABB_Tag, FName("RayAABB"));
+	return TStatId(&GStat_BVHTraverse_Tag, FName("BVHTraverse"));
 }
 
 /*---------------------------------*/

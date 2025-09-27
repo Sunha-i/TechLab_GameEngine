@@ -163,10 +163,10 @@ void UStatOverlay::RenderBVH()
 	const uint32 PreciseCount = FThreadStats::GetCount(StatId);
 	const double PreciseAvgMs = FThreadStats::GetAverageMilliseconds(StatId);
 
-	const TStatId RayAABBStatId = GetRayAABBStatId();
+	const TStatId BVHTraverseStatId = GetBVHTraverseStatId();
 
-	const uint32 AABBCount = FThreadStats::GetCount(RayAABBStatId);
-	const double AABBAvgMs = FThreadStats::GetAverageMilliseconds(RayAABBStatId);
+	const double BVHTraverseLastMs = FThreadStats::GetLastMilliseconds(BVHTraverseStatId);
+	const double BVHTraverseAvgMs = FThreadStats::GetAverageMilliseconds(BVHTraverseStatId);
 
 	float OffsetY = 0.0f;
 	if (IsStatEnabled(EStatType::FPS))    OffsetY += 20.0f;
@@ -174,8 +174,8 @@ void UStatOverlay::RenderBVH()
 	if (IsStatEnabled(EStatType::Picking)) OffsetY += 20.0f;
 
 	char buf[128];
-	sprintf_s(buf, sizeof(buf), "BVH Traversal: AABB Tests %u (%.3f ms avg), Precise Tests %u (%.3f ms avg)",
-		AABBCount, AABBAvgMs, PreciseCount, PreciseAvgMs);
+	sprintf_s(buf, sizeof(buf), "Last BVH Traversal: %.3f (%.3f ms avg), Precise Tests %u (%.3f ms avg)",
+		BVHTraverseLastMs, BVHTraverseAvgMs, PreciseCount, PreciseAvgMs);
 	RenderText(buf, OverlayX, OverlayY + OffsetY, 0.5f, 0.75f, 1.0f);
 }
 
