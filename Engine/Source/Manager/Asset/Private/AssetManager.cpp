@@ -136,6 +136,7 @@ void UAssetManager::Release()
 		URenderer::GetInstance().ReleaseIndexBuffer(Pair.second);
 	}
 
+	StaticMeshBVHs.clear();
 	StaticMeshCache.clear();	// unique ptr 이라서 자동으로 해제됨
 	StaticMeshVertexBuffers.clear();
 	StaticMeshIndexBuffers.clear();
@@ -188,10 +189,15 @@ void UAssetManager::LoadAllObjStaticMesh()
 		// 로드에 성공했는지 확인합니다.
 		if (LoadedMesh)
 		{
+			// StaticMesh 캐시/버퍼 생성
 			StaticMeshCache.emplace(ObjPath, LoadedMesh);
-
 			StaticMeshVertexBuffers.emplace(ObjPath, CreateVertexBuffer(LoadedMesh->GetVertices()));
 			StaticMeshIndexBuffers.emplace(ObjPath, CreateIndexBuffer(LoadedMesh->GetIndices()));
+
+			// Static Mesh BVH 사전 빌드
+			FStaticMeshBVH StaticMeshBVH;
+			StaticMeshBVH.Build(LoadedMesh->GetVertices(), &LoadedMesh->GetIndices());
+			StaticMeshBVHs.emplace(ObjPath, std::move(StaticMeshBVH));
 		}
 	}
 }
@@ -205,6 +211,25 @@ UStaticMesh* UAssetManager::GetStaticMesh(const FName& InFilePath) const
 {
 	const auto& Iterator = StaticMeshCache.find(InFilePath);
 	return Iterator != StaticMeshCache.end() ? Iterator->second.get() : nullptr;
+}
+
+const FStaticMeshBVH* UAssetManager::GetStaticMeshBVH(const FName& InFilePath) const
+{
+	auto It = StaticMeshBVHs.find(InFilePath);
+	return (It != StaticMeshBVHs.end()) ? &It->second : nullptr;
+}
+
+const FStaticMeshBVH* UAssetManager::GetStaticMeshBVH(const UStaticMesh* Mesh) const
+{
+	if (!Mesh || !Mesh->IsValid())
+	{
+		return nullptr;
+	}
+
+	const FName& Path = Mesh->GetAssetPathFileName();
+	auto It = StaticMeshBVHs.find(Path);
+
+	return (It != StaticMeshBVHs.end()) ? &It->second : nullptr;
 }
 
 ID3D11Buffer* UAssetManager::GetVertexBuffer(FName InObjPath)
