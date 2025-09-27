@@ -353,6 +353,12 @@
     <ClCompile Include="Source\Utility\Private\BVH.cpp">
       <Filter>Source\Utility\Private</Filter>
     </ClCompile>
+    <ClCompile Include="Source\Render\Spatial\Private\Frustum.cpp">
+      <Filter>Source\Render\Spatial\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="Source\Render\Spatial\Private\Octree.cpp">
+      <Filter>Source\Render\Spatial\Private</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
@@ -734,6 +740,12 @@
     <ClInclude Include="Source\Utility\Public\BVH.h">
       <Filter>Source\Utility\Public</Filter>
     </ClInclude>
+    <ClInclude Include="Source\Render\Spatial\Public\Frustum.h">
+      <Filter>Source\Render\Spatial\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="Source\Render\Spatial\Public\Octree.h">
+      <Filter>Source\Render\Spatial\Public</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <Filter Include="Source">
@@ -993,6 +1005,15 @@
     </Filter>
     <Filter Include="Source\Texture\Public">
       <UniqueIdentifier>{b2172c3a-7772-49d9-b101-7e62cf0fc027}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Source\Render\Spatial">
+      <UniqueIdentifier>{c2de3164-9bde-4018-b9f8-80b0f05b8aed}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Source\Render\Spatial\Public">
+      <UniqueIdentifier>{ccde6767-081a-4a5d-89ba-a9eb787d062b}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Source\Render\Spatial\Private">
+      <UniqueIdentifier>{ec012656-eff5-429b-a7e2-60b85680c351}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
   <ItemGroup>

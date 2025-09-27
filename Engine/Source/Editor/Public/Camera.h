@@ -1,5 +1,7 @@
 #pragma once
 #include "Core/Public/Object.h"
+#include "Render/Spatial/Public/Frustum.h"
+
 class UConfigManager;
 
 enum class ECameraType
@@ -33,14 +35,14 @@ public:
 	/**
 	 * @brief Setter
 	 */
-	void SetLocation(const FVector& InOtherPosition) { RelativeLocation = InOtherPosition; }
-	void SetRotation(const FVector& InOtherRotation) { RelativeRotation = InOtherRotation; }
-	void SetFovY(const float InOtherFovY) { FovY = InOtherFovY; }
-	void SetAspect(const float InOtherAspect) { Aspect = InOtherAspect; }
-	void SetNearZ(const float InOtherNearZ) { NearZ = InOtherNearZ; }
-	void SetFarZ(const float InOtherFarZ) { FarZ = InOtherFarZ; }
-	void SetOrthoWidth(const float InOrthoWidth) { OrthoWidth = InOrthoWidth; }
-	void SetCameraType(const ECameraType InCameraType) { CameraType = InCameraType; }
+	void SetLocation(const FVector& InOtherPosition) { RelativeLocation = InOtherPosition; MarkFrustumDirty(); }
+	void SetRotation(const FVector& InOtherRotation) { RelativeRotation = InOtherRotation; MarkFrustumDirty(); }
+	void SetFovY(const float InOtherFovY) { FovY = InOtherFovY; MarkFrustumDirty(); }
+	void SetAspect(const float InOtherAspect) { Aspect = InOtherAspect; MarkFrustumDirty(); }
+	void SetNearZ(const float InOtherNearZ) { NearZ = InOtherNearZ; MarkFrustumDirty(); }
+	void SetFarZ(const float InOtherFarZ) { FarZ = InOtherFarZ; MarkFrustumDirty(); }
+	void SetOrthoWidth(const float InOrthoWidth) { OrthoWidth = InOrthoWidth; MarkFrustumDirty(); }
+	void SetCameraType(const ECameraType InCameraType) { CameraType = InCameraType; MarkFrustumDirty(); }
 
 	/**
 	 * @brief Getter
@@ -49,6 +51,9 @@ public:
 	const FViewProjConstants GetFViewProjConstantsInverse() const;
 
 	FRay ConvertToWorldRay(float NdcX, float NdcY) const;
+
+	// View Frustum Culling
+	const FFrustum& GetViewFrustum() const;
 
 	FVector CalculatePlaneNormal(const FVector4& Axis);
 	FVector CalculatePlaneNormal(const FVector& Axis);
@@ -103,4 +108,9 @@ private:
 
 	// Dynamic Movement Speed
 	float CurrentMoveSpeed = DEFAULT_SPEED;
+
+	// Frustum Culling
+	mutable FFrustum CachedFrustum;
+	mutable bool bFrustumDirty = true;
+	void MarkFrustumDirty() { bFrustumDirty = true; }
 };

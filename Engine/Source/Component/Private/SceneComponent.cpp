@@ -1,6 +1,6 @@
 #include "pch.h"
 #include "Component/Public/SceneComponent.h"
-
+#include "Component/Public/PrimitiveComponent.h"
 #include "Manager/Asset/Public/AssetManager.h"
 #include "Utility/Public/JsonSerializer.h"
 
@@ -75,9 +75,13 @@ void USceneComponent::MarkAsDirty()
 	bIsTransformDirty = true;
 	bIsTransformDirtyInverse = true;
 
+	if (UPrimitiveComponent* PrimitiveComp = Cast<UPrimitiveComponent>(this))
+	{
+		PrimitiveComp->MarkWorldAABBDirty();
+	}
+
 	for (USceneComponent* Child : Children)
 	{
 		Child->MarkAsDirty();
 	}
 }
-
