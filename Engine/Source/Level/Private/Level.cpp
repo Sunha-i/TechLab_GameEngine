@@ -142,20 +142,11 @@ void ULevel::Update()
 	// Process Delayed Task
 	ProcessPendingDeletions();
 
-	uint64 AllocatedByte = GetAllocatedBytes();
-	uint32 AllocatedCount = GetAllocatedCount();
-
-	LevelPrimitiveComponents.clear();
-	//Deprecated : EditorPrimitive는 에디터에서 처리
-	//EditorPrimitiveComponents.clear();
-
-	//AActor* pOldActor = nullptr;
 	for (auto& Actor : LevelActors)
 	{
 		if (Actor)
 		{
 			Actor->Tick();
-			AddLevelPrimitiveComponent(Actor);
 		}
 	}
 }
@@ -202,6 +193,15 @@ AActor* ULevel::SpawnActorToLevel(UClass* InActorClass, const FName& InName)
 		}
 		LevelActors.push_back(TObjectPtr(NewActor));
 		NewActor->BeginPlay();
+
+		for (const auto& Comp : NewActor->GetOwnedComponents())
+		{
+			if (auto PrimitiveComp = Cast<UPrimitiveComponent>(Comp))
+			{
+				LevelPrimitiveComponents.push_back(PrimitiveComp);
+			}
+		}
+
 		return NewActor;
 	}
 
