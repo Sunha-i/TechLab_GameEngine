@@ -350,7 +350,10 @@
     <ClCompile Include="Source\Utility\Private\ThreadStats.cpp">
       <Filter>Source\Utility\Private</Filter>
     </ClCompile>
-    <ClCompile Include="Source\Utility\Private\BVH.cpp">
+    <ClCompile Include="Source\Utility\Private\SceneBVH.cpp">
+      <Filter>Source\Utility\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="Source\Utility\Private\StaticMeshBVH.cpp">
       <Filter>Source\Utility\Private</Filter>
     </ClCompile>
   </ItemGroup>
@@ -731,7 +734,10 @@
     <ClInclude Include="Source\Utility\Public\ThreadStats.h">
       <Filter>Source\Utility\Public</Filter>
     </ClInclude>
-    <ClInclude Include="Source\Utility\Public\BVH.h">
+    <ClInclude Include="Source\Utility\Public\SceneBVH.h">
+      <Filter>Source\Utility\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="Source\Utility\Public\StaticMeshBVH.h">
       <Filter>Source\Utility\Public</Filter>
     </ClInclude>
   </ItemGroup>

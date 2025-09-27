@@ -35,12 +35,26 @@ FAABB FStaticMeshBVH::ComputeTriBounds(int32 TriIdx) const
 	return FAABB(mn, mx);
 }
 
+float FStaticMeshBVH::SurfaceArea(const FAABB& B)
+{
+	const FVector e = B.Max - B.Min;
+	const float ex = std::max(0.f, e.X);
+	const float ey = std::max(0.f, e.Y);
+	const float ez = std::max(0.f, e.Z);
+	return 2.0f * (ex * ey + ey * ez + ez * ex);
+}
+
+static inline void ExpandMinMax(FVector& mn, FVector& mx, const FAABB& a) {
+	mn.X = std::min(mn.X, a.Min.X); mn.Y = std::min(mn.Y, a.Min.Y); mn.Z = std::min(mn.Z, a.Min.Z);
+	mx.X = std::max(mx.X, a.Max.X); mx.Y = std::max(mx.Y, a.Max.Y); mx.Z = std::max(mx.Z, a.Max.Z);
+}
+
 int32 FStaticMeshBVH::BuildRecursive(int32* TriIndexPtr, int32 Count)
 {
 	const int32 NodeIdx = static_cast<int32>(Nodes.size());
 	Nodes.emplace_back();
 
-	// 현재 범위 Bounds
+	// 1) 현재 구간 Bounds 계산
 	FVector mn(std::numeric_limits<float>::infinity(),
 		std::numeric_limits<float>::infinity(),
 		std::numeric_limits<float>::infinity());
@@ -48,53 +62,212 @@ int32 FStaticMeshBVH::BuildRecursive(int32* TriIndexPtr, int32 Count)
 		-std::numeric_limits<float>::infinity(),
 		-std::numeric_limits<float>::infinity());
 
-	for (int32 i = 0; i < Count; ++i)
-	{
+	for (int32 i = 0; i < Count; ++i) {
 		const FAABB& tb = TriBounds[TriIndexPtr[i]];
-		mn.X = std::min(mn.X, tb.Min.X); mn.Y = std::min(mn.Y, tb.Min.Y); mn.Z = std::min(mn.Z, tb.Min.Z);
-		mx.X = std::max(mx.X, tb.Max.X); mx.Y = std::max(mx.Y, tb.Max.Y); mx.Z = std::max(mx.Z, tb.Max.Z);
+		ExpandMinMax(mn, mx, tb);
 	}
 
-	// leaf 조건
-	constexpr int32 LeafMax = 4;
-	if (Count <= LeafMax)
-	{
+	// 2) Leaf 조건
+	constexpr int32 LeafMax = 4; // 필요 시 2~8 튜닝
+	if (Count <= LeafMax) {
 		FNode& n = Nodes[NodeIdx];
 		n.Bounds = FAABB(mn, mx);
-		n.Start = static_cast<int32>(TriIndexPtr - reinterpret_cast<int32*>(TriRefs.data()));
-		n.Count = Count;
+		n.Start = 0;     // leaf Start는 Build() 말미에 일괄 재설정
+		n.Count = Count; // leaf의 삼각형 개수
+		n.Left = -1; n.Right = -1;
 		return NodeIdx;
 	}
 
-	// 가장 긴 축 + centroid median split
-	const FVector ext = mx - mn;
-	int axis = 0;
-	if (ext.Y > ext.X) axis = 1;
-	if ((axis == 0 ? ext.Z : ext.Z) > (axis == 0 ? ext.X : (axis == 1 ? ext.Y : ext.Z))) axis = 2;
+	// 3) Centroid AABB 계산
+	FVector cmin(std::numeric_limits<float>::infinity(),
+		std::numeric_limits<float>::infinity(),
+		std::numeric_limits<float>::infinity());
+	FVector cmax(-std::numeric_limits<float>::infinity(),
+		-std::numeric_limits<float>::infinity(),
+		-std::numeric_limits<float>::infinity());
 
-	auto centroidAxis = [&](int32 tri)->float {
-		const FAABB& tb = TriBounds[tri];
-		const float c0 = (tb.Min.X + tb.Max.X) * 0.5f;
-		const float c1 = (tb.Min.Y + tb.Max.Y) * 0.5f;
-		const float c2 = (tb.Min.Z + tb.Max.Z) * 0.5f;
-		return axis == 0 ? c0 : (axis == 1 ? c1 : c2);
+	for (int32 i = 0; i < Count; ++i) {
+		const FAABB& a = TriBounds[TriIndexPtr[i]];
+		const FVector c{ (a.Min.X + a.Max.X) * 0.5f,
+						 (a.Min.Y + a.Max.Y) * 0.5f,
+						 (a.Min.Z + a.Max.Z) * 0.5f };
+		cmin.X = std::min(cmin.X, c.X); cmin.Y = std::min(cmin.Y, c.Y); cmin.Z = std::min(cmin.Z, c.Z);
+		cmax.X = std::max(cmax.X, c.X); cmax.Y = std::max(cmax.Y, c.Y); cmax.Z = std::max(cmax.Z, c.Z);
+	}
+
+	const FVector cext = cmax - cmin;
+	const bool bDegenerate = (cext.X <= 1e-6f) && (cext.Y <= 1e-6f) && (cext.Z <= 1e-6f);
+
+	// 4) Binned SAH
+	constexpr int32 BinCount = 32; // 12~32 권장
+	int32 BestAxis = -1;
+	int32 BestSplitBin = -1;
+	float BestCost = std::numeric_limits<float>::infinity();
+
+	auto TryAxis = [&](int Axis)
+		{
+			const float Ext = (Axis == 0) ? cext.X : (Axis == 1) ? cext.Y : cext.Z;
+			if (Ext <= 1e-6f) return;
+
+			int32 Counts[BinCount] = { 0 };
+			FVector BinMin[BinCount];
+			FVector BinMax[BinCount];
+			for (int32 b = 0; b < BinCount; ++b) {
+				BinMin[b] = FVector(std::numeric_limits<float>::infinity(),
+					std::numeric_limits<float>::infinity(),
+					std::numeric_limits<float>::infinity());
+				BinMax[b] = FVector(-std::numeric_limits<float>::infinity(),
+					-std::numeric_limits<float>::infinity(),
+					-std::numeric_limits<float>::infinity());
+			}
+
+			const float AxisCMin = (Axis == 0) ? cmin.X : (Axis == 1) ? cmin.Y : cmin.Z;
+			const float InvExt = 1.0f / Ext;
+
+			// 4-1) bin 누적
+			for (int32 i = 0; i < Count; ++i) {
+				const int32 tri = TriIndexPtr[i];
+				const FAABB& A = TriBounds[tri];
+				const float cx = (A.Min.X + A.Max.X) * 0.5f;
+				const float cy = (A.Min.Y + A.Max.Y) * 0.5f;
+				const float cz = (A.Min.Z + A.Max.Z) * 0.5f;
+				const float CAxis = (Axis == 0) ? cx : (Axis == 1) ? cy : cz;
+
+				int32 BinId = static_cast<int32>(((CAxis - AxisCMin) * InvExt) * BinCount);
+				if (BinId < 0) BinId = 0; if (BinId >= BinCount) BinId = BinCount - 1;
+
+				++Counts[BinId];
+				ExpandMinMax(BinMin[BinId], BinMax[BinId], A);
+			}
+
+			// 4-2) prefix(Left), suffix(Right)
+			int32 LeftCount[BinCount] = { 0 };
+			FAABB LeftBox[BinCount] = {
+				FAABB(FVector(std::numeric_limits<float>::infinity(),
+							   std::numeric_limits<float>::infinity(),
+							   std::numeric_limits<float>::infinity()),
+					  FVector(-std::numeric_limits<float>::infinity(),
+							  -std::numeric_limits<float>::infinity(),
+							  -std::numeric_limits<float>::infinity()))
+			};
+			for (int32 b = 0; b < BinCount; ++b) {
+				if (b == 0) {
+					LeftCount[b] = Counts[b];
+					LeftBox[b] = FAABB(BinMin[b], BinMax[b]);
+				}
+				else {
+					LeftCount[b] = LeftCount[b - 1] + Counts[b];
+					FVector LMn = LeftBox[b - 1].Min, LMx = LeftBox[b - 1].Max;
+					ExpandMinMax(LMn, LMx, FAABB(BinMin[b], BinMax[b]));
+					LeftBox[b] = FAABB(LMn, LMx);
+				}
+			}
+
+			int32 RightCount[BinCount] = { 0 };
+			FAABB RightBox[BinCount] = {
+				FAABB(FVector(std::numeric_limits<float>::infinity(),
+							   std::numeric_limits<float>::infinity(),
+							   std::numeric_limits<float>::infinity()),
+					  FVector(-std::numeric_limits<float>::infinity(),
+							  -std::numeric_limits<float>::infinity(),
+							  -std::numeric_limits<float>::infinity()))
+			};
+			for (int32 b = BinCount - 1; b >= 0; --b) {
+				if (b == BinCount - 1) {
+					RightCount[b] = Counts[b];
+					RightBox[b] = FAABB(BinMin[b], BinMax[b]);
+				}
+				else {
+					RightCount[b] = RightCount[b + 1] + Counts[b];
+					FVector RMn = RightBox[b + 1].Min, RMx = RightBox[b + 1].Max;
+					ExpandMinMax(RMn, RMx, FAABB(BinMin[b], BinMax[b]));
+					RightBox[b] = FAABB(RMn, RMx);
+				}
+			}
+
+			// 4-3) split 후보 평가 (0..BinCount-2)
+			for (int32 s = 0; s < BinCount - 1; ++s) {
+				const int32 NL = LeftCount[s];
+				const int32 NR = RightCount[s + 1];
+				if (NL == 0 || NR == 0) continue;
+
+				const float SAL = SurfaceArea(LeftBox[s]);
+				const float SAR = SurfaceArea(RightBox[s + 1]);
+				const float Cost = SAL * NL + SAR * NR;
+
+				if (Cost < BestCost) {
+					BestCost = Cost;
+					BestAxis = Axis;
+					BestSplitBin = s;
+				}
+			}
 		};
 
-	int32 mid = 0;
-	for (int32 i = 0; i < Count; ++i)
-	{
-		if (centroidAxis(TriIndexPtr[i]) < (axis == 0 ? (mn.X + mx.X) * 0.5f : axis == 1 ? (mn.Y + mx.Y) * 0.5f : (mn.Z + mx.Z) * 0.5f))
-			std::swap(TriIndexPtr[i], TriIndexPtr[mid++]);
+	if (!bDegenerate) {
+		TryAxis(0); TryAxis(1); TryAxis(2); // 축별 SAH 평가  // SceneBVH 참조
 	}
-	if (mid == 0 || mid == Count) mid = Count / 2;
 
-	const int32 L = BuildRecursive(TriIndexPtr, mid);
-	const int32 R = BuildRecursive(TriIndexPtr + mid, Count - mid);
+	// 5) 분할 불가/이득 없음 → Fallback: longest-axis median
+	if (BestAxis < 0 || BestSplitBin < 0)
+	{
+		const FVector ext = mx - mn;
+		int axis = 0;
+		if (ext.Y > ext.X) axis = 1;
+		if (ext.Z > ((axis == 0) ? ext.X : (axis == 1 ? ext.Y : ext.Z))) axis = 2;
+
+		const float mid =
+			(axis == 0) ? (mn.X + mx.X) * 0.5f :
+			(axis == 1) ? (mn.Y + mx.Y) * 0.5f : (mn.Z + mx.Z) * 0.5f;
+
+		auto Center = [&](int32 tri)->float {
+			const FAABB& a = TriBounds[tri];
+			return (axis == 0) ? (a.Min.X + a.Max.X) * 0.5f :
+				(axis == 1) ? (a.Min.Y + a.Max.Y) * 0.5f :
+				(a.Min.Z + a.Max.Z) * 0.5f;
+			};
+
+		int32 midCount = 0;
+		for (int32 i = 0; i < Count; ++i) {
+			if (Center(TriIndexPtr[i]) < mid)
+				std::swap(TriIndexPtr[i], TriIndexPtr[midCount++]);
+		}
+		if (midCount == 0 || midCount == Count) midCount = Count / 2;
+
+		const int32 L = BuildRecursive(TriIndexPtr, midCount);
+		const int32 R = BuildRecursive(TriIndexPtr + midCount, Count - midCount);
+
+		FNode& n = Nodes[NodeIdx];
+		n.Left = L; n.Right = R; n.Bounds = FAABB(mn, mx);
+		return NodeIdx;
+	}
+
+	// 6) SAH 선택 결과로 파티션
+	const float AxisCMin = (BestAxis == 0) ? cmin.X : (BestAxis == 1) ? cmin.Y : cmin.Z;
+	const float AxisExt = (BestAxis == 0) ? cext.X : (BestAxis == 1) ? cext.Y : cext.Z;
+	const float BinSize = AxisExt / static_cast<float>(BinCount);
+	const float SplitPos = AxisCMin + BinSize * static_cast<float>(BestSplitBin + 1);
+
+	auto CenterAxis = [&](int32 tri)->float {
+		const FAABB& a = TriBounds[tri];
+		return (BestAxis == 0) ? (a.Min.X + a.Max.X) * 0.5f :
+			(BestAxis == 1) ? (a.Min.Y + a.Max.Y) * 0.5f :
+			(a.Min.Z + a.Max.Z) * 0.5f;
+		};
+
+	int32 LeftCount = 0;
+	for (int32 i = 0; i < Count; ++i) {
+		if (CenterAxis(TriIndexPtr[i]) < SplitPos)
+			std::swap(TriIndexPtr[i], TriIndexPtr[LeftCount++]);
+	}
+	if (LeftCount == 0 || LeftCount == Count)
+		LeftCount = Count / 2; // 안전 보정 (SceneBVH와 동일)  // filecite
+
+	// 7) 재귀
+	const int32 L = BuildRecursive(TriIndexPtr, LeftCount);
+	const int32 R = BuildRecursive(TriIndexPtr + LeftCount, Count - LeftCount);
 
 	FNode& n = Nodes[NodeIdx];
-	n.Left = L;
-	n.Right = R;
-	n.Bounds = FAABB(mn, mx);
+	n.Left = L; n.Right = R; n.Bounds = FAABB(mn, mx);
 	return NodeIdx;
 }
 
