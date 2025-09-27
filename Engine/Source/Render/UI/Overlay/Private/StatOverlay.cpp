@@ -150,7 +150,7 @@ void UStatOverlay::RenderPicking()
 	if (IsStatEnabled(EStatType::Memory)) OffsetY += 20.0f;
 
 	char buf[128];
-	sprintf_s(buf, sizeof(buf), "Picking Time %.f ms : Num Attempts %u : Accumulated Time %.f ms",
+	sprintf_s(buf, sizeof(buf), "Picking Time %.3f ms : Num Attempts %u : Accumulated Time %.3f ms",
 		LastMs, Count, TotalMs);
 	RenderText(buf, OverlayX, OverlayY + OffsetY, 0.5f, 0.75f, 1.0f);
 }

@@ -113,6 +113,8 @@ void UEditor::Update()
 
 	BatchLines.UpdateVertexBuffer();
 
+	EnsureBVHUpToDate(ULevelManager::GetInstance().GetCurrentLevel());
+
 	ProcessMouseInput(ULevelManager::GetInstance().GetCurrentLevel());
 
 	UpdateLayout();
@@ -392,6 +394,22 @@ void UEditor::UpdateLayout()
 	if (UInputManager::GetInstance().IsKeyReleased(EKeyInput::MouseLeft)) { DraggedSplitter = nullptr; }
 }
 
+void UEditor::MarkActorPrimitivesDirty(AActor* InActor)
+{
+	if (!InActor)
+	{
+		return;
+	}
+
+	for (auto& C : InActor->GetOwnedComponents())
+	{
+		if (auto P = Cast<UPrimitiveComponent>(C))
+		{
+			PendingDirtyPrims.push_back(P);
+		}
+	}
+}
+
 void UEditor::ProcessMouseInput(ULevel* InLevel)
 {
 	// 선택된 뷰포트의 정보들을 가져옵니다.
@@ -440,6 +458,12 @@ void UEditor::ProcessMouseInput(ULevel* InLevel)
 	}
 	if (InputManager.IsKeyReleased(EKeyInput::MouseLeft))
 	{
+		if (Gizmo.IsDragging() && Gizmo.GetSelectedActor())
+		{
+			// 드래그 끝나면 선택 액터의 프리미티브를 더티 큐에 등록
+			MarkActorPrimitivesDirty(Gizmo.GetSelectedActor());
+		}
+
 		Gizmo.EndDrag();
 		// 드래그가 끝나면 선택된 뷰포트를 비활성화 합니다.
 		InteractionViewport = nullptr;
@@ -537,39 +561,147 @@ TArray<UPrimitiveComponent*> UEditor::FindCandidatePrimitives(ULevel* InLevel)
 	return Candidate;
 }
 
-UPrimitiveComponent* UEditor::PickPrimitiveUsingBVH(UCamera* InCamera, const FRay& WorldRay, ULevel* InLevel, float* OutDistance)
+void UEditor::EnsureBVHUpToDate(ULevel* InLevel)
 {
+	if (!InLevel)
+	{
+		return;
+	}
+
 	const TArray<TObjectPtr<UPrimitiveComponent>>& LevelPrims = InLevel->GetLevelPrimitiveComponents();
 
-	// 정적 캐시된 BVH와 개수 캐시
-	static FBVH SBVH;
-	static size_t SLastCount = 0;
-
-	if (SLastCount != LevelPrims.size())
+	// 1) 프리미티브 개수가 변했으면 즉시 재빌드
+	if (SceneBVHLastCount != LevelPrims.size())
 	{
-		// Build은 아직 raw 포인터 배열을 받으므로 변환
 		TArray<UPrimitiveComponent*> RawPrims;
 		RawPrims.reserve(LevelPrims.size());
-		for (auto& Prim : LevelPrims) { RawPrims.push_back(Prim); }
+		for (auto& Prim : LevelPrims)
+		{
+			RawPrims.push_back(Prim);
+		}
 
-		SBVH.Build(RawPrims);
-		SLastCount = LevelPrims.size();
+		SceneBVH.Build(RawPrims);
+		SceneBVHLastCount = LevelPrims.size();
+
+		PendingDirtyPrims.clear();
+		SceneBVHRefitTick = 0;
+		return;
 	}
-	else
+
+	// 2) 더티가 있으면 부분 리핏
+	if (!PendingDirtyPrims.empty())
 	{
-		// 개수 동일 시 AABB 최신화
-		SBVH.Refit();
+		SceneBVH.RefitDirtyByPrims(PendingDirtyPrims);
+		PendingDirtyPrims.clear();
+		SceneBVHRefitTick = 0;
+		return;
 	}
 
-	// BVH 후보 질의
+	// 3) 주기적 전체 리핏(품질 유지용)
+	if ((++SceneBVHRefitTick % 60) == 0)
+	{
+		SceneBVH.Refit();
+	}
+}
+
+UPrimitiveComponent* UEditor::PickPrimitiveUsingBVH(UCamera* InCamera, const FRay& WorldRay, ULevel* InLevel, float* OutDistance)
+{
+	// 안전장치: 혹시라도 선행 갱신이 안 됐다면 여기서 한 번 더 맞춤
+	EnsureBVHUpToDate(InLevel);
+
 	TArray<UPrimitiveComponent*> Candidate;
-	SBVH.QueryRay(WorldRay, Candidate);
+	SceneBVH.QueryRay(WorldRay, Candidate);
 
-	// 기존 정밀 검사 재사용
-	float DummyDistance = -1.0f;
-	float* DistancePtr = OutDistance ? OutDistance : &DummyDistance;
+	if (Candidate.empty())
+	{
+		if (OutDistance) *OutDistance = -1.0f;
+		return nullptr;
+	}
 
-	return ObjectPicker.PickPrimitive(InCamera, WorldRay, Candidate, DistancePtr);
+	// 1) 후보 AABB의 TMin(레이 진입 거리) 계산
+	auto RayAabbTmin = [&](const FAABB& B)->float
+		{
+			float TMin = 0.f, TMax = std::numeric_limits<float>::max();
+
+			const float O[3] = { WorldRay.Origin.X, WorldRay.Origin.Y, WorldRay.Origin.Z };
+			const float D[3] = { WorldRay.Direction.X, WorldRay.Direction.Y, WorldRay.Direction.Z };
+			const float BMin[3] = { B.Min.X, B.Min.Y, B.Min.Z };
+			const float BMax[3] = { B.Max.X, B.Max.Y, B.Max.Z };
+
+			for (int I = 0; I < 3; ++I)
+			{
+				const float InvD = (fabsf(D[I]) > 1e-8f) ? 1.0f / D[I] : std::numeric_limits<float>::infinity();
+				float T0 = (BMin[I] - O[I]) * InvD;
+				float T1 = (BMax[I] - O[I]) * InvD;
+				if (T0 > T1)
+				{
+					std::swap(T0, T1);
+				}
+
+				TMin = std::max(TMin, T0);
+				TMax = std::min(TMax, T1);
+
+				if (TMax < TMin)
+				{
+					return std::numeric_limits<float>::infinity();
+				}
+			}
+			return TMin;
+		};
+
+	TArray<float> CandidateTmins;
+	CandidateTmins.resize(Candidate.size());
+	for (int64 I = 0; I < static_cast<int64>(Candidate.size()); ++I)
+	{
+		FVector Mn, Mx;
+		Candidate[I]->GetWorldAABB(Mn, Mx);
+		CandidateTmins[I] = RayAabbTmin(FAABB(Mn, Mx));
+	}
+
+	// 2) TMin 오름차순 정렬(인덱스 기반)
+	TArray<int64> Order;
+	Order.resize(Candidate.size());
+	for (int64 I = 0; I < static_cast<int64>(Candidate.size()); ++I)
+	{
+		Order[I] = I;
+	}
+
+	std::sort(Order.begin(), Order.end(),
+		[&](int64 a, int64 b) { return CandidateTmins[a] < CandidateTmins[b]; });
+
+	// 3) 가까운 후보부터 좁은단계 검사 + 조기 종료
+	float BestDist = std::numeric_limits<float>::infinity();
+	UPrimitiveComponent* BestPrim = nullptr;
+
+	for (int64 Idx : Order)
+	{
+		// 다음 후보가 현재 bestDist보다 멀리서 시작하면 더 볼 필요 없음
+		if (CandidateTmins[Idx] > BestDist)
+		{
+			break;
+		}
+
+		// Single-candidate 호출로 좁은단계 수행
+		TArray<UPrimitiveComponent*> Single;
+		Single.push_back(Candidate[Idx]);
+
+		float Dis = BestDist; // 내부에서 더 멀면 무시되도록 현재 best로 초기화
+		if (UPrimitiveComponent* Hit = ObjectPicker.PickPrimitive(InCamera, WorldRay, Single, &Dis))
+		{
+			if (Dis < BestDist)
+			{
+				BestDist = Dis;
+				BestPrim = Hit;
+			}
+		}
+	}
+
+	if (OutDistance)
+	{
+		*OutDistance = (BestPrim ? BestDist : -1.0f);
+	}
+
+	return BestPrim;
 }
 
 FVector UEditor::GetGizmoDragLocation(UCamera* InActiveCamera, FRay& WorldRay)
