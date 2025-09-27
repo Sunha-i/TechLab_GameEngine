@@ -271,6 +271,12 @@ bool UObjectPicker::IsRayTriangleCollided(UCamera* InActiveCamera, const FRay& R
 		return false;
 	}
 
+	// Back-face culling
+	// - Det >= 0 이면 뒷면(법선이 레이와 같은 방향)
+	if (Determinant >= 0.0f)
+	{
+		return false;
+	}
 
 	float V = Result.Dot(CrossE2Ray) / Determinant; //cramer's rule로 해를 구했음. 이게 0미만 1초과면 충돌하지 않음.
 
