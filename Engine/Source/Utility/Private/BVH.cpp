@@ -20,109 +20,11 @@ void FBVH::Clear()
 	PrimIndexMap.clear();
 }
 
-// - InOutBestDist: 초기에는 +inf, 정밀 히트가 갱신하면 더 작은 값으로 업데이트됨
-// - PreciseTest: (Primitive, inOutHitDist) -> true/false, true이면 inOutHitDist에 거리 기록
-// - 반환: 히트 유무
 bool FBVH::TraverseFrontToBackFirstHit(const FRay& Ray, float& InOutBestDist, UPrimitiveComponent*& OutHit, const std::function<bool(UPrimitiveComponent*, float&)>& PreciseTest) const
 {
-	OutHit = nullptr;
-	if (Nodes.empty()) return false;
-
-	FRayCached Cached{
-		{ Ray.Origin.X, Ray.Origin.Y, Ray.Origin.Z },
-		{ 0, 0, 0 }
-	};
-	Cached.InvDir[0] = (fabsf(Ray.Direction.X) > 1e-8f) ? 1.0f / Ray.Direction.X : std::numeric_limits<float>::infinity();
-	Cached.InvDir[1] = (fabsf(Ray.Direction.Y) > 1e-8f) ? 1.0f / Ray.Direction.Y : std::numeric_limits<float>::infinity();
-	Cached.InvDir[2] = (fabsf(Ray.Direction.Z) > 1e-8f) ? 1.0f / Ray.Direction.Z : std::numeric_limits<float>::infinity();
-
-	// 노드 스택: (Index, tmin)
-	struct FEntry { int64 Index; float TMin; };
-	TArray<FEntry> Stack;
-	Stack.reserve(128);
-
-	float RootTMin, RootTMax;
-	if (!RayIntersectsAABB(Cached, Nodes[0].Bounds, RootTMin, RootTMax))
-	{
-		return false;
-	}
-
-	Stack.push_back({ 0, RootTMin });
-
-	while (!Stack.empty())
-	{
-		// LIFO: tmin이 작은 쪽을 뒤에 push해 다음에 먼저 팝되도록 함
-		FEntry Entry = Stack.back();
-		Stack.pop_back();
-
-		// 현재 bestDist보다 뒤에서 시작하면 가지치기
-		if (Entry.TMin > InOutBestDist) continue;
-
-		const FNode& N = Nodes[Entry.Index];
-		if (N.IsLeaf())
-		{
-			// 리프 내 프리미티브 검사
-			for (int64 i = 0; i < N.Count; ++i)
-			{
-				const int64 PrimIdx = Indices[N.Start + i];
-
-				// 프림 AABB의 tmin으로 한 번 더 거르기
-				float PrimTMin, PrimTMax;
-				if (!RayIntersectsAABB(Cached, PrimBounds[PrimIdx], PrimTMin, PrimTMax))
-					continue;
-				if (PrimTMin > InOutBestDist) // 이미 더 멀면 스킵
-					continue;
-
-				UPrimitiveComponent* Prim = Primitives[PrimIdx];
-
-				float HitDist = InOutBestDist; // 현재 best로 초기화
-				if (PreciseTest(Prim, HitDist))
-				{
-					if (HitDist < InOutBestDist)
-					{
-						InOutBestDist = HitDist;
-						OutHit = Prim;
-					}
-				}
-			}
-		}
-		else
-		{
-			// 두 자식의 tmin 계산
-			float LTMin = 0.f, LTMax = 0.f;
-			float RTMin = 0.f, RTMax = 0.f;
-			const bool bHitL = (N.Left >= 0) && RayIntersectsAABB(Cached, Nodes[N.Left].Bounds, LTMin, LTMax);
-			const bool bHitR = (N.Right >= 0) && RayIntersectsAABB(Cached, Nodes[N.Right].Bounds, RTMin, RTMax);
-
-			if (bHitL && LTMin <= InOutBestDist)
-			{
-				if (bHitR && RTMin <= InOutBestDist)
-				{
-					// 먼 쪽을 먼저 push → 가까운 쪽이 다음 루프에서 먼저 팝됨
-					if (LTMin < RTMin)
-					{
-						Stack.push_back({ N.Right, RTMin });
-						Stack.push_back({ N.Left,  LTMin });
-					}
-					else
-					{
-						Stack.push_back({ N.Left,  LTMin });
-						Stack.push_back({ N.Right, RTMin });
-					}
-				}
-				else
-				{
-					Stack.push_back({ N.Left, LTMin });
-				}
-			}
-			else if (bHitR && RTMin <= InOutBestDist)
-			{
-				Stack.push_back({ N.Right, RTMin });
-			}
-		}
-	}
-
-	return OutHit != nullptr;
+	// 템플릿 오버로드로 위임(람다 캡쳐 비용만, std::function 호출 오버헤드 제거)
+	return TraverseFrontToBackFirstHit(Ray, InOutBestDist, OutHit,
+		[&](UPrimitiveComponent* P, float& D) -> bool { return PreciseTest(P, D); });
 }
 
 void FBVH::Build(const TArray<UPrimitiveComponent*>& InPrimitives)

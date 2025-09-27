@@ -49,6 +49,35 @@ UPrimitiveComponent* UObjectPicker::PickPrimitive(UCamera* InActiveCamera, const
 	return ShortestPrimitive;
 }
 
+bool UObjectPicker::PickPrimitive(UCamera* InActiveCamera, const FRay& WorldRay, UPrimitiveComponent* Primitive, float* OutDistance)
+{
+	if (!Primitive || Primitive->GetPrimitiveType() == EPrimitiveType::BillBoard)
+	{
+		if (OutDistance)
+		{
+			*OutDistance = D3D11_FLOAT32_MAX;
+		}
+
+		return false;
+	}
+
+	FMatrix ModelMat = Primitive->GetWorldTransformMatrix();
+	FRay ModelRay = GetModelRay(WorldRay, Primitive);
+
+	float Dist = D3D11_FLOAT32_MAX;
+	const bool bHit = IsRayPrimitiveCollided(InActiveCamera, ModelRay, Primitive, ModelMat, &Dist);
+	if (bHit && OutDistance)
+	{
+		*OutDistance = Dist;
+	}
+	else if (OutDistance)
+	{
+		*OutDistance = D3D11_FLOAT32_MAX;
+	}
+
+	return bHit;
+}
+
 void UObjectPicker::PickGizmo(UCamera* InActiveCamera, const FRay& WorldRay, UGizmo& Gizmo, FVector& CollisionPoint)
 {
 	//Forward, Right, Up순으로 테스트할거임.

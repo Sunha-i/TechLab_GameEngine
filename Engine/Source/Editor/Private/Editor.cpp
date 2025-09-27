@@ -585,6 +585,8 @@ void UEditor::EnsureBVHUpToDate(ULevel* InLevel)
 
 		PendingDirtyPrims.clear();
 		SceneBVHRefitTick = 0;
+		bPickingWarmed = true;
+
 		return;
 	}
 
@@ -602,6 +604,45 @@ void UEditor::EnsureBVHUpToDate(ULevel* InLevel)
 	{
 		SceneBVH.Refit();
 	}
+
+	// 4) 빌드 직후 프레임에서 카메라 생겼으면 피킹 워밍업
+	if (!bPickingWarmed)
+	{
+		if (FViewport* ViewportClient = URenderer::GetInstance().GetViewportClient())
+		{
+			if (UCamera* ActiveCamera = ViewportClient->GetActiveCamera())
+			{
+				PrewarmPicking(InLevel, ActiveCamera);
+			}
+		}
+	}
+}
+
+void UEditor::PrewarmPicking(ULevel* InLevel, UCamera* InCamera)
+{
+	if (!InLevel || !InCamera)
+	{
+		return;
+	}
+
+	// 화면 중앙 레이(또는 카메라 전방)로 워밍
+	FRay Ray = InCamera->ConvertToWorldRay(0.0f, 0.0f);
+
+	float BestDist = std::numeric_limits<float>::infinity();
+	UPrimitiveComponent* BestPrim = nullptr;
+
+	// 좁은단계까지 실제 경로 워밍(결과는 무시)
+	auto PreciseTest = [&](UPrimitiveComponent* Prim, float& InOutHitDist) -> bool
+		{
+			float Dist = InOutHitDist;
+			const bool bHit = ObjectPicker.PickPrimitive(InCamera, Ray, Prim, &Dist);
+			if (bHit && Dist < InOutHitDist) { InOutHitDist = Dist; }
+			return bHit;
+		};
+
+	SceneBVH.TraverseFrontToBackFirstHit(Ray, BestDist, BestPrim, PreciseTest);
+
+	bPickingWarmed = true;
 }
 
 UPrimitiveComponent* UEditor::PickPrimitiveUsingBVH(UCamera* InCamera, const FRay& WorldRay, ULevel* InLevel, float* OutDistance)
@@ -616,12 +657,13 @@ UPrimitiveComponent* UEditor::PickPrimitiveUsingBVH(UCamera* InCamera, const FRa
 	// 좁은단계 람다: 한 프리미티브에 대해서만 정밀 검사 수행
 	auto PreciseTest = [&](UPrimitiveComponent* Prim, float& InOutHitDist) -> bool
 		{
-			// 단일 후보 배열로 호출
-			TArray<UPrimitiveComponent*> Single;
-			Single.push_back(Prim);
-
-			UPrimitiveComponent* Hit = ObjectPicker.PickPrimitive(InCamera, WorldRay, Single, &InOutHitDist);
-			return Hit != nullptr;
+			float Dist = InOutHitDist; // 현재 bestDist로 초기화
+			if (ObjectPicker.PickPrimitive(InCamera, WorldRay, Prim, &Dist) && Dist < InOutHitDist)
+			{
+				InOutHitDist = Dist;
+				return true;
+			}
+			return false;
 		};
 
 	SceneBVH.TraverseFrontToBackFirstHit(WorldRay, BestDist, BestPrim, PreciseTest);
