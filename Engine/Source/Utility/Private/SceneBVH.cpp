@@ -1,13 +1,13 @@
 #include "pch.h"
-#include "Utility/Public/BVH.h"
+#include "Utility/Public/SceneBVH.h"
 #include "Utility/Public/ScopeCycleCounter.h"
 
-// FBVH: 매우 단순한 median split 기반 BVH
+// FSceneBVH: 씬의 PrimitiveComponent 분할을 위한 SAH(binned) 기반 BVH
 // - Build: 입력 프리미티브로 트리를 구성
 // - Refit: 트리 토폴로지는 유지한 채 AABB만 갱신 (전체/Dirty 전파 지원)
 // - QueryRay: Ray-AABB 테스트로 후보 프리미티브만 수집
 
-void FBVH::Clear()
+void FSceneBVH::Clear()
 {
 	// 내부 모든 캐시/배열 초기화
 	Nodes.clear();
@@ -19,14 +19,14 @@ void FBVH::Clear()
 	PrimIndexMap.clear();
 }
 
-bool FBVH::TraverseFrontToBackFirstHit(const FRay& Ray, float& InOutBestDist, UPrimitiveComponent*& OutHit, const std::function<bool(UPrimitiveComponent*, float&)>& PreciseTest) const
+bool FSceneBVH::TraverseFrontToBackFirstHit(const FRay& Ray, float& InOutBestDist, UPrimitiveComponent*& OutHit, const std::function<bool(UPrimitiveComponent*, float&)>& PreciseTest) const
 {
 	// 템플릿 오버로드로 위임(람다 캡쳐 비용만, std::function 호출 오버헤드 제거)
 	return TraverseFrontToBackFirstHit(Ray, InOutBestDist, OutHit,
 		[&](UPrimitiveComponent* P, float& D) -> bool { return PreciseTest(P, D); });
 }
 
-void FBVH::Build(const TArray<UPrimitiveComponent*>& InPrimitives)
+void FSceneBVH::Build(const TArray<UPrimitiveComponent*>& InPrimitives)
 {
 	// 초기화 + 입력 보관
 	Clear();
@@ -65,7 +65,7 @@ static inline void ExpandMinMax(FVector& MIn, FVector& Mx, const FAABB& A)
 	Mx.X = std::max(Mx.X, A.Max.X); Mx.Y = std::max(Mx.Y, A.Max.Y); Mx.Z = std::max(Mx.Z, A.Max.Z);
 }
 
-float FBVH::SurfaceArea(const FAABB& B)
+float FSceneBVH::SurfaceArea(const FAABB& B)
 {
 	const FVector E = B.Max - B.Min;
 	const float Ex = std::max(0.f, E.X);
@@ -74,7 +74,7 @@ float FBVH::SurfaceArea(const FAABB& B)
 	return 2.0f * (Ex * Ey + Ey * Ez + Ez * Ex);
 }
 
-int64 FBVH::BuildRecursive(int64* IndexPtr, int64 Count)
+int64 FSceneBVH::BuildRecursive(int64* IndexPtr, int64 Count)
 {
 	// 새 노드 생성
 	const int64 NodeIndex = static_cast<int64>(Nodes.size());
@@ -353,7 +353,7 @@ int64 FBVH::BuildRecursive(int64* IndexPtr, int64 Count)
 	return NodeIndex;
 }
 
-bool FBVH::RayIntersectsAABB(const FRayCached& Cached, const FAABB& Box) const
+bool FSceneBVH::RayIntersectsAABB(const FRayCached& Cached, const FAABB& Box) const
 {
 	float TMin = 0.f, TMax = std::numeric_limits<float>::max();
 	const float BMin[3] = { Box.Min.X, Box.Min.Y, Box.Min.Z };
@@ -372,7 +372,7 @@ bool FBVH::RayIntersectsAABB(const FRayCached& Cached, const FAABB& Box) const
 	return true;
 }
 
-bool FBVH::RayIntersectsAABB(const FRayCached& Ray, const FAABB& Box, float& OutTMin, float& OutTMax) const
+bool FSceneBVH::RayIntersectsAABB(const FRayCached& Ray, const FAABB& Box, float& OutTMin, float& OutTMax) const
 {
 	FScopeCycleCounter Counter(GetRayAABBStatId());
 
@@ -399,7 +399,7 @@ bool FBVH::RayIntersectsAABB(const FRayCached& Ray, const FAABB& Box, float& Out
 	return true;
 }
 
-void FBVH::QueryRay(const FRay& Ray, TArray<UPrimitiveComponent*>& OutCandidates) const
+void FSceneBVH::QueryRay(const FRay& Ray, TArray<UPrimitiveComponent*>& OutCandidates) const
 {
 	OutCandidates.clear();
 	if (Nodes.empty()) return;
@@ -438,7 +438,7 @@ void FBVH::QueryRay(const FRay& Ray, TArray<UPrimitiveComponent*>& OutCandidates
 	}
 }
 
-void FBVH::Refit()
+void FSceneBVH::Refit()
 {
 	// 모든 프리미티브의 월드 AABB를 갱신하고 루트부터 보텀업으로 결합
 	if (Primitives.empty() || Nodes.empty()) return;
@@ -452,7 +452,7 @@ void FBVH::Refit()
 	RefitNode(0);
 }
 
-void FBVH::RefitDirtyByPrims(const TArray<UPrimitiveComponent*>& DirtyPrims)
+void FSceneBVH::RefitDirtyByPrims(const TArray<UPrimitiveComponent*>& DirtyPrims)
 {
 	// 포인터 집합을 인덱스 집합으로 변환하여 부분 리핏
 	if (DirtyPrims.empty() || Primitives.empty() || Nodes.empty()) return;
@@ -469,7 +469,7 @@ void FBVH::RefitDirtyByPrims(const TArray<UPrimitiveComponent*>& DirtyPrims)
 		RefitDirty(DirtyIndices);
 }
 
-void FBVH::RefitDirty(const TArray<int64>& DirtyPrimIndices)
+void FSceneBVH::RefitDirty(const TArray<int64>& DirtyPrimIndices)
 {
 	// Dirty 프리미티브만 바운드 갱신 후, 해당 리프와 조상만 재계산
 	if (DirtyPrimIndices.empty() || Primitives.empty() || Nodes.empty()) return;
@@ -519,7 +519,7 @@ void FBVH::RefitDirty(const TArray<int64>& DirtyPrimIndices)
 		RefitInternalBounds(NodeIdx);
 }
 
-void FBVH::RefitLeafBounds(int64 LeafNodeIndex)
+void FSceneBVH::RefitLeafBounds(int64 LeafNodeIndex)
 {
 	// 단일 리프 노드의 Bounds를 그 리프가 보유한 프리미티브로부터 재계산
 	if (LeafNodeIndex < 0 || LeafNodeIndex >= static_cast<int64>(Nodes.size())) return;
@@ -542,7 +542,7 @@ void FBVH::RefitLeafBounds(int64 LeafNodeIndex)
 	NodeRef.Bounds = FAABB(BMin, BMax);
 }
 
-void FBVH::RefitInternalBounds(int64 NodeIndex)
+void FSceneBVH::RefitInternalBounds(int64 NodeIndex)
 {
 	// 내부 노드의 Bounds를 두 자식의 합집합으로 갱신
 	if (NodeIndex < 0 || NodeIndex >= static_cast<int64>(Nodes.size())) return;
@@ -561,7 +561,7 @@ void FBVH::RefitInternalBounds(int64 NodeIndex)
 	NodeRef.Bounds = FAABB(BMin, BMax);
 }
 
-void FBVH::RefitNode(int64 NodeIndex)
+void FSceneBVH::RefitNode(int64 NodeIndex)
 {
 	// 전체 보텀업 리핏(재귀)
 	FNode& NodeRef = Nodes[NodeIndex];
