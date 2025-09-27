@@ -469,10 +469,23 @@ void UEditor::ProcessMouseInput(ULevel* InLevel)
 	}
 	if (InputManager.IsKeyReleased(EKeyInput::MouseLeft))
 	{
+		// 드래그 끝나면 선택 액터의 프리미티브를 처리
 		if (Gizmo.IsDragging() && Gizmo.GetSelectedActor())
 		{
-			// 드래그 끝나면 선택 액터의 프리미티브를 더티 큐에 등록
+			// BVH) add to dirty queue
 			MarkActorPrimitivesDirty(Gizmo.GetSelectedActor());
+
+			// Octree) add to dynamic list
+			for (const auto& Comp : Gizmo.GetSelectedActor()->GetOwnedComponents())
+			{
+				if (auto* Prim = Cast<UPrimitiveComponent>(Comp.Get()))
+				{
+					if (Prim->GetPrimitiveType() != EPrimitiveType::BillBoard)
+					{
+						ULevelManager::GetInstance().GetCurrentLevel()->MoveToDynamic(Prim);
+					}
+				}
+			}
 		}
 
 		Gizmo.EndDrag();

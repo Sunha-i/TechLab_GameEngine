@@ -70,8 +70,10 @@ public:
 	void SetShowFlags(uint64 InShowFlags) { ShowFlags = InShowFlags; }
 
 	// Spatial Index
-	FOctree& GetLevelOctree() { return LevelOctree; }
-	const FOctree& GetLevelOctree() const { return LevelOctree; }
+	FOctree& GetStaticOctree() { return StaticOctree; }
+	const FOctree& GetStaticOctree() const { return StaticOctree; }
+	const TArray<TObjectPtr<UPrimitiveComponent>>& GetDynamicPrimitives() const { return DynamicPrimitives; }
+	void MoveToDynamic(UPrimitiveComponent* InPrim);
 
 private:
 	TArray<TObjectPtr<AActor>> LevelActors;
@@ -93,5 +95,6 @@ private:
 	void ProcessPendingDeletions();
 
 	// Spatial Index
-	FOctree LevelOctree;
+	FOctree StaticOctree;
+	TArray<TObjectPtr<UPrimitiveComponent>> DynamicPrimitives;
 };

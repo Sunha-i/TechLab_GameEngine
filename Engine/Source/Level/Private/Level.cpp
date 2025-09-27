@@ -110,7 +110,7 @@ void ULevel::Init()
 {
 	// 월드 전체 범위 지정 (씬 크기에 맞게 조정 가능)
 	FAABB WorldBounds(FVector(-10000, -10000, -10000), FVector(10000, 10000, 10000));
-	LevelOctree.Initialize(WorldBounds);
+	StaticOctree.Initialize(WorldBounds);
 
 	// 레벨 안의 모든 액터 → PrimitiveComponent 순회해서 Octree에 삽입
 	for (auto& Actor : LevelActors)
@@ -131,7 +131,7 @@ void ULevel::Init()
 				PrimitiveComponent->GetWorldAABB(Min, Max);
 				FAABB WorldBounds(Min, Max);
 
-				LevelOctree.Insert(PrimitiveComponent, WorldBounds);
+				StaticOctree.Insert(PrimitiveComponent, WorldBounds);
 			}
 		}
 	}
@@ -368,4 +368,18 @@ void ULevel::ProcessPendingDeletions()
 	}
 
 	UE_LOG("Level: 모든 지연 삭제 프로세스 완료");
+}
+
+void ULevel::MoveToDynamic(UPrimitiveComponent* InPrim)
+{
+	if (!InPrim) return;
+
+	// 이미 동적 배열에 있는지 확인 (중복 추가 방지)
+	for (const auto& DynPrim : DynamicPrimitives)
+	{
+		if (DynPrim == InPrim) return;
+	}
+	
+	StaticOctree.Remove(InPrim);
+	DynamicPrimitives.push_back(TObjectPtr(InPrim));
 }

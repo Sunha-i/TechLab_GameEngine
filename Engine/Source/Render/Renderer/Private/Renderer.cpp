@@ -301,7 +301,25 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 
 	// Frustum Culling Test
     FFrustum ViewFrustum = InCurrentCamera->GetViewFrustum();
-    TArray<UPrimitiveComponent*> VisiblePrimitives = CurrentLevel->GetLevelOctree().QueryFrustum(ViewFrustum);
+
+	// Retrieve visible primitives from the static Octree
+    TArray<UPrimitiveComponent*> VisiblePrimitives = CurrentLevel->GetStaticOctree().QueryFrustum(ViewFrustum);
+
+	// Iterate over all primitives in the dynamic array
+	const auto& DynamicPrimitives = CurrentLevel->GetDynamicPrimitives();
+	for (UPrimitiveComponent* DynPrim : DynamicPrimitives)
+	{
+		if (DynPrim && DynPrim->IsVisible())
+		{
+			FVector WorldMin, WorldMax;
+			DynPrim->GetWorldAABB(WorldMin, WorldMax);
+			if (ViewFrustum.IsBoxInFrustum(FAABB(WorldMin, WorldMax)))
+			{
+				VisiblePrimitives.push_back(DynPrim);
+			}
+		}
+	}
+
     UE_LOG("Renderer: Frustum Culling - %zu개 메인 오브젝트 렌더링", VisiblePrimitives.size());
 
 	// Get view mode from editor
