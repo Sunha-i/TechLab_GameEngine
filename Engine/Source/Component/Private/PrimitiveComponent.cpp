@@ -137,7 +137,13 @@ D3D11_PRIMITIVE_TOPOLOGY UPrimitiveComponent::GetTopology() const
 
 void UPrimitiveComponent::GetWorldAABB(FVector& OutMin, FVector& OutMax) const
 {
-	if (!BoundingBox)	return;
+	if (!bWorldAABBDirty)
+	{
+		OutMin = CachedWorldAABB.Min;
+		OutMax = CachedWorldAABB.Max;
+		return;
+	}
+	if (!BoundingBox) { return; }
 
 	if (BoundingBox->GetType() == EBoundingVolumeType::AABB)
 	{
@@ -165,10 +171,7 @@ void UPrimitiveComponent::GetWorldAABB(FVector& OutMin, FVector& OutMax) const
 		}
 		OutMin = WorldMin;
 		OutMax = WorldMax;
+		CachedWorldAABB = FAABB(WorldMin, WorldMax);
+		bWorldAABBDirty = false;
 	}
 }
-
-/*
-* 리소스는 Manager가 관리하고 component는 참조만 함.
-*
-*/

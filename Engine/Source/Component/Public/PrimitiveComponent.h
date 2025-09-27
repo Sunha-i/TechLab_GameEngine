@@ -1,6 +1,7 @@
 #pragma once
 #include "Component/Public/SceneComponent.h"
 #include "Physics/Public/BoundingVolume.h"
+#include "Physics/Public/AABB.h"
 
 UCLASS()
 class UPrimitiveComponent : public USceneComponent
@@ -32,6 +33,7 @@ public:
 
 	const IBoundingVolume* GetBoundingBox() const { return BoundingBox; }
 	void GetWorldAABB(FVector& OutMin, FVector& OutMax) const;
+	void MarkWorldAABBDirty() { bWorldAABBDirty = true; }
 
 	EPrimitiveType GetPrimitiveType() const { return Type; }
 
@@ -54,4 +56,6 @@ protected:
 	bool bVisible = true;
 
 	const IBoundingVolume* BoundingBox = nullptr;
+	mutable FAABB CachedWorldAABB;
+	mutable bool bWorldAABBDirty = true;
 };
