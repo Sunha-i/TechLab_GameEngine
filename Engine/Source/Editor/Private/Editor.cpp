@@ -511,10 +511,8 @@ void UEditor::ProcessMouseInput(ULevel* InLevel)
 			if (ULevelManager::GetInstance().GetCurrentLevel()->GetShowFlags() & EEngineShowFlags::SF_Primitives)
 			{
 				// BVH 사용 피킹
-				if (UPrimitiveComponent* HitPrim = PickPrimitiveUsingBVH(CurrentCamera, WorldRay, InLevel, &ActorDistance))
-				{
-					ActorPicked = HitPrim->GetOwner();
-				}
+				UPrimitiveComponent* HitPrim = PickPrimitiveUsingBVH(CurrentCamera, WorldRay, InLevel, &ActorDistance);
+				ActorPicked = HitPrim ? HitPrim->GetOwner() : nullptr;
 			}
 
 			// 퍼포먼스 측정 종료 및 시간, 카운트 누적 -> RAII 객체 소멸 시점에 자동으로 처리
