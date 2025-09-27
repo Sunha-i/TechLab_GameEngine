@@ -56,6 +56,7 @@ private:
 
 	// BVH 선행 갱신(씬 로딩/변경 시 Build, 드래그 종료 더티 전달 시 부분 Refit, 주기적 전체 Refit)
 	void EnsureBVHUpToDate(ULevel* InLevel);
+	void PrewarmPicking(ULevel* InLevel, UCamera* InCamera);
 	// BVH를 사용해 피킹 후보를 모으고 최종 Primitive를 반환
 	UPrimitiveComponent* PickPrimitiveUsingBVH(UCamera* InCamera, const FRay& WorldRay, ULevel* InLevel, float* OutDistance);
 
@@ -104,6 +105,7 @@ private:
 	FBVH   SceneBVH{};
 	int64  SceneBVHLastCount = 0;
 	int64  SceneBVHRefitTick = 0;
+	bool   bPickingWarmed = false;
 
 	// 드래그 동안 누적되는 더티 프리미티브 큐
 	TArray<UPrimitiveComponent*> PendingDirtyPrims;

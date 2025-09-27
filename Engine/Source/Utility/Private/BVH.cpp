@@ -1,7 +1,6 @@
 #include "pch.h"
 #include "Utility/Public/BVH.h"
-#include <limits>
-#include <algorithm>
+#include "Utility/Public/ScopeCycleCounter.h"
 
 // FBVH: 매우 단순한 median split 기반 BVH
 // - Build: 입력 프리미티브로 트리를 구성
@@ -18,6 +17,13 @@ void FBVH::Clear()
 	Parent.clear();
 	PrimToLeaf.clear();
 	PrimIndexMap.clear();
+}
+
+bool FBVH::TraverseFrontToBackFirstHit(const FRay& Ray, float& InOutBestDist, UPrimitiveComponent*& OutHit, const std::function<bool(UPrimitiveComponent*, float&)>& PreciseTest) const
+{
+	// 템플릿 오버로드로 위임(람다 캡쳐 비용만, std::function 호출 오버헤드 제거)
+	return TraverseFrontToBackFirstHit(Ray, InOutBestDist, OutHit,
+		[&](UPrimitiveComponent* P, float& D) -> bool { return PreciseTest(P, D); });
 }
 
 void FBVH::Build(const TArray<UPrimitiveComponent*>& InPrimitives)
@@ -363,6 +369,33 @@ bool FBVH::RayIntersectsAABB(const FRayCached& Cached, const FAABB& Box) const
 		TMax = std::min(TMax, T1);
 		if (TMax < TMin) return false;
 	}
+	return true;
+}
+
+bool FBVH::RayIntersectsAABB(const FRayCached& Ray, const FAABB& Box, float& OutTMin, float& OutTMax) const
+{
+	FScopeCycleCounter Counter(GetRayAABBStatId());
+
+	float TMin = 0.f, TMax = std::numeric_limits<float>::max();
+
+	const float BMin[3] = { Box.Min.X, Box.Min.Y, Box.Min.Z };
+	const float BMax[3] = { Box.Max.X, Box.Max.Y, Box.Max.Z };
+
+	for (int I = 0; I < 3; ++I)
+	{
+		const float InvD = Ray.InvDir[I];
+		float T0 = (BMin[I] - Ray.Origin[I]) * InvD;
+		float T1 = (BMax[I] - Ray.Origin[I]) * InvD;
+		if (T0 > T1) std::swap(T0, T1);
+		TMin = std::max(TMin, T0);
+		TMax = std::min(TMax, T1);
+		if (TMax < TMin)
+		{
+			return false;
+		}
+	}
+	OutTMin = TMin;
+	OutTMax = TMax;
 	return true;
 }
 

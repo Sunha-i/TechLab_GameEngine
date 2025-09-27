@@ -53,12 +53,32 @@ uint64 FWindowsPlatformTime::Cycles64()
 	return static_cast<uint64>(CycleCount.QuadPart);
 }
 
+/*---------------------------------*
+ * 공용 태그 정의 및 StatId 생성 함수 *
+ *---------------------------------*/
+
 char GStat_Picking_Tag = 0;
 
 TStatId GetPickingStatId()
 {
 	return TStatId(&GStat_Picking_Tag, FName("Picking"));
 }
+
+char GStat_PreciseTest_Tag = 0;
+
+TStatId GetPreciseTestStatId()
+{
+	return TStatId(&GStat_PreciseTest_Tag, FName("PreciseTest"));
+}
+
+char GStat_RayAABB_Tag = 0;
+
+TStatId GetRayAABBStatId()
+{
+	return TStatId(&GStat_RayAABB_Tag, FName("RayAABB"));
+}
+
+/*---------------------------------*/
 
 // FScopeCycleCounter
 FScopeCycleCounter::FScopeCycleCounter(TStatId StatId)
