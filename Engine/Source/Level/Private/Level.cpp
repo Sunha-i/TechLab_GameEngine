@@ -108,7 +108,29 @@ void ULevel::Serialize(const bool bInIsLoading, JSON& InOutHandle)
 
 void ULevel::Init()
 {
-	// TEST CODE
+	// 월드 전체 범위 지정 (씬 크기에 맞게 조정 가능)
+	FAABB WorldBounds(FVector(-10000, -10000, -10000), FVector(10000, 10000, 10000));
+	LevelOctree.Initialize(WorldBounds);
+
+	// 레벨 안의 모든 액터 → PrimitiveComponent 순회해서 Octree에 삽입
+	for (auto& Actor : LevelActors)
+	{
+		if (!Actor) continue;
+		for (auto& Component : Actor->GetOwnedComponents())
+		{
+			if (Component->GetComponentType() >= EComponentType::Primitive)
+			{
+				UPrimitiveComponent* PrimitiveComponent = Cast<UPrimitiveComponent>(Component);
+				if (!PrimitiveComponent) continue;
+
+				FVector Min, Max;
+				PrimitiveComponent->GetWorldAABB(Min, Max);
+				FAABB WorldBounds(Min, Max);
+
+				LevelOctree.Insert(PrimitiveComponent, WorldBounds);
+			}
+		}
+	}
 }
 
 void ULevel::Update()

@@ -356,6 +356,9 @@
     <ClCompile Include="Source\Render\Spatial\Private\Frustum.cpp">
       <Filter>Source\Render\Spatial\Private</Filter>
     </ClCompile>
+    <ClCompile Include="Source\Render\Spatial\Private\Octree.cpp">
+      <Filter>Source\Render\Spatial\Private</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
@@ -738,6 +741,9 @@
       <Filter>Source\Utility\Public</Filter>
     </ClInclude>
     <ClInclude Include="Source\Render\Spatial\Public\Frustum.h">
+      <Filter>Source\Render\Spatial\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="Source\Render\Spatial\Public\Octree.h">
       <Filter>Source\Render\Spatial\Public</Filter>
     </ClInclude>
   </ItemGroup>

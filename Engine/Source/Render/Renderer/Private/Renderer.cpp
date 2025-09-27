@@ -301,23 +301,8 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 
 	// Frustum Culling Test
 	FFrustum ViewFrustum = InCurrentCamera->GetViewFrustum();
-	TArray<UPrimitiveComponent*> VisibleComponents;
-
-	for (auto& PrimitiveComponent : CurrentLevel->GetLevelPrimitiveComponents())
-	{
-		// TODO(KHJ) Visible 여기서 Control 하고 있긴 한데 맞는지 Actor 단위 렌더링 할 때도 이렇게 써야할지 고민 필요
-		if (!PrimitiveComponent || !PrimitiveComponent->IsVisible())
-			continue;
-
-		FVector Min, Max;
-		PrimitiveComponent->GetWorldAABB(Min, Max);
-		FAABB WorldBounds(Min, Max);
-
-		if (ViewFrustum.IsBoxInFrustum(WorldBounds))
-		{
-			VisibleComponents.push_back(PrimitiveComponent);
-		}
-	}
+	TArray<UPrimitiveComponent*> VisibleComponents = CurrentLevel->GetLevelOctree().QueryFrustum(ViewFrustum);
+	UE_LOG("Renderer: 기본 Frustum Culling - %zu개 오브젝트 렌더링", VisibleComponents.size());
 
 	// Render Primitive
 	TObjectPtr<UBillBoardComponent> BillBoard = nullptr;

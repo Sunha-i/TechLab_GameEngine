@@ -2,7 +2,7 @@
 #include "Core/Public/Object.h"
 #include "Factory/Public/FactorySystem.h"
 #include "Factory/Public/NewObject.h"
-
+#include "Render/Spatial/Public/Octree.h"
 #include "Editor/Public/Camera.h"
 
 namespace json { class JSON; }
@@ -69,6 +69,10 @@ public:
 	uint64 GetShowFlags() const { return ShowFlags; }
 	void SetShowFlags(uint64 InShowFlags) { ShowFlags = InShowFlags; }
 
+	// Spatial Index
+	FOctree& GetLevelOctree() { return LevelOctree; }
+	const FOctree& GetLevelOctree() const { return LevelOctree; }
+
 private:
 	TArray<TObjectPtr<AActor>> LevelActors;
 	TArray<TObjectPtr<UPrimitiveComponent>> LevelPrimitiveComponents;	// 액터의 하위 컴포넌트는 액터에서 관리&해제됨
@@ -87,4 +91,7 @@ private:
 	 * 이전 Tick에서 마킹된 Actor를 제거한다
 	 */
 	void ProcessPendingDeletions();
+
+	// Spatial Index
+	FOctree LevelOctree;
 };

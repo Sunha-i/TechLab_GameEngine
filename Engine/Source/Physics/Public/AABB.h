@@ -10,6 +10,9 @@ struct FAABB : public IBoundingVolume
 	FAABB() : Min(0.f, 0.f, 0.f), Max(0.f, 0.f, 0.f) {}
 	FAABB(const FVector& InMin, const FVector& InMax) : Min(InMin), Max(InMax) {}
 
-	bool RaycastHit() const override;
+	bool RaycastHit() const override { return false; }
 	EBoundingVolumeType GetType() const override { return EBoundingVolumeType::AABB; }
+
+	bool Contains(const FAABB& Other) const;
+	bool Intersects(const FAABB& Other) const;
 };
