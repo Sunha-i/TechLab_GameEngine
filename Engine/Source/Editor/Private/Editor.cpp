@@ -656,9 +656,6 @@ void UEditor::PrewarmPicking(ULevel* InLevel, UCamera* InCamera)
 
 UPrimitiveComponent* UEditor::PickPrimitiveUsingBVH(UCamera* InCamera, const FRay& WorldRay, ULevel* InLevel, float* OutDistance)
 {
-	// 선행 갱신
-	EnsureBVHUpToDate(InLevel);
-
 	// front-to-back 트래버설 중에 바로 정밀 검사
 	float BestDist = std::numeric_limits<float>::infinity();
 	UPrimitiveComponent* BestPrim = nullptr;
