@@ -133,6 +133,11 @@ public:
 	mutable uint32 CachedHZBHeight = 0;
 	mutable bool bHZBCacheValid = false;
 
+	// 카메라 움직임 추적
+	mutable FVector LastCameraPosition = FVector::ZeroVector();
+	mutable FVector LastCameraRotation = FVector::ZeroVector();
+	mutable bool bCameraMovedSignificantly = false;
+
 	// Test functions
 	void TestComputeShaderExecution() const;
 

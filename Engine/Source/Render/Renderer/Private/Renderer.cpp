@@ -296,6 +296,9 @@ void URenderer::Update()
 	// HZB 생성 (매 프레임 깊이 버퍼 완료 후)
 	GenerateHZB();
 
+	// HZB 생성 직후 Occlusion Culling용 캐시 생성
+	CacheHZBForOcclusion();
+
 	// GenerateHZB 직후 HZB 상태 체크 (60프레임마다)
 	if (frameCount % 60 == 0)
 	{
@@ -377,33 +380,43 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 	// Frustum Culling 통계
 	OcclusionStats.FrustumCulledPrimitives = OcclusionStats.TotalPrimitives - VisiblePrimitives.size();
 
-	// HZB 캐시 생성 (매 프레임 1회만)
-	CacheHZBForOcclusion();
+	// 카메라 움직임 감지 제거 - 대신 더 보수적인 컬링 사용
 
 	// Occlusion Culling Test (Frustum Culling 후에 적용)
+	// 안전성을 위해 캐시가 유효할 때만 수행
 	TArray<UPrimitiveComponent*> OcclusionCulledPrimitives;
 	uint32 occludedCount = 0;
 
 	// Occlusion Culling 성능 측정 시작
 	auto occlusionStart = std::chrono::high_resolution_clock::now();
 
-	for (UPrimitiveComponent* Primitive : VisiblePrimitives)
+	// 캐시가 유효한 경우에만 Occlusion Culling 수행 (카메라 움직임과 무관하게)
+	if (bHZBCacheValid && !CachedHZBLevel3.empty())
 	{
-		if (Primitive && Primitive->IsVisible())
+		for (UPrimitiveComponent* Primitive : VisiblePrimitives)
 		{
-			FVector WorldMin, WorldMax;
-			Primitive->GetWorldAABB(WorldMin, WorldMax);
+			if (Primitive && Primitive->IsVisible())
+			{
+				FVector WorldMin, WorldMax;
+				Primitive->GetWorldAABB(WorldMin, WorldMax);
 
-			// Occlusion Culling 테스트
-			if (!IsOccluded(WorldMin, WorldMax, InCurrentCamera))
-			{
-				OcclusionCulledPrimitives.push_back(Primitive);
-			}
-			else
-			{
-				occludedCount++;
+				// Occlusion Culling 테스트 (보수적으로)
+				if (!IsOccluded(WorldMin, WorldMax, InCurrentCamera))
+				{
+					OcclusionCulledPrimitives.push_back(Primitive);
+				}
+				else
+				{
+					occludedCount++;
+				}
 			}
 		}
+	}
+	else
+	{
+		// 캐시가 유효하지 않으면 모든 객체를 렌더링 (안전)
+		OcclusionCulledPrimitives = VisiblePrimitives;
+		UE_LOG("Occlusion Culling: HZB 캐시가 유효하지 않아 모든 객체 렌더링");
 	}
 
 	// Occlusion Culling 성능 측정 종료
@@ -2065,11 +2078,14 @@ bool URenderer::ProjectAABBToScreen(const FVector& worldMin, const FVector& worl
 		return false;  // 모든 점이 카메라 뒤에 있음
 	}
 
-	// 결과 계산
-	outScreenX = std::max(0.0f, minScreenX);
-	outScreenY = std::max(0.0f, minScreenY);
-	outWidth = std::min(viewport.Width, maxScreenX) - outScreenX;
-	outHeight = std::min(viewport.Height, maxScreenY) - outScreenY;
+	// 결과 계산 (적당한 보수적 확장)
+	float marginX = std::max(2.0f, (maxScreenX - minScreenX) * 0.05f);  // 5% 또는 최소 2픽셀
+	float marginY = std::max(2.0f, (maxScreenY - minScreenY) * 0.05f);
+
+	outScreenX = std::max(0.0f, minScreenX - marginX);
+	outScreenY = std::max(0.0f, minScreenY - marginY);
+	outWidth = std::min(viewport.Width, maxScreenX + marginX) - outScreenX;
+	outHeight = std::min(viewport.Height, maxScreenY + marginY) - outScreenY;
 	outMinDepth = std::max(0.0f, std::min(1.0f, minDepth));
 
 	// 유효한 영역인지 확인
@@ -2093,10 +2109,10 @@ bool URenderer::IsOccluded(const FVector& worldMin, const FVector& worldMax, con
 		return true;  // 투영 실패 = 화면 밖에 있음 = 컬링
 	}
 
-	// 화면 영역이 너무 작으면 컬링하지 않음 (픽셀 단위 이하)
-	if (width < 1.0f || height < 1.0f)
+	// 화면 영역이 너무 작으면 컬링하지 않음 (적당히 보수적으로)
+	if (width < 3.0f || height < 3.0f)
 	{
-		return false;  // 너무 작은 객체는 가려짐 테스트 생략
+		return false;  // 매우 작은 객체는 가려짐 테스트 생략
 	}
 
 	// HZB에서 해당 영역의 최대 깊이 샘플링
@@ -2108,9 +2124,12 @@ bool URenderer::IsOccluded(const FVector& worldMin, const FVector& worldMax, con
 	}
 
 	// Occlusion 테스트: HZB 최대 깊이 < 객체 최소 깊이 → 완전히 가려짐
-	// 최소한의 바이어스로 정확도 향상
-	const float depthBias = 0.00001f;  // 더 작은 bias 사용
-	return (hzbMaxDepth + depthBias) < minDepth;
+	// 적당한 bias로 false negative 방지하면서 컬링 효율성 유지
+	const float depthBias = 0.0003f;  // 적당한 bias
+	bool isOccluded = (hzbMaxDepth + depthBias) < minDepth;
+
+
+	return isOccluded;
 }
 
 /**
