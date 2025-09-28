@@ -245,7 +245,7 @@ void ULevel::AddLevelPrimitiveComponent(AActor* Actor)
 	}
 }
 
-void ULevel::AddActorToOctree(AActor* Actor)
+void ULevel::AddActorToDynamic(AActor* Actor)
 {
 	if (!Actor) return;
 
@@ -256,57 +256,24 @@ void ULevel::AddActorToOctree(AActor* Actor)
 			UPrimitiveComponent* PrimitiveComponent = Cast<UPrimitiveComponent>(Component);
 			if (!PrimitiveComponent) continue;
 
-			// 빌보드 컴포넌트는 Octree에 삽입하지 않음
+			// 빌보드 컴포넌트는 추가하지 않음
 			if (PrimitiveComponent->GetPrimitiveType() == EPrimitiveType::BillBoard)
 				continue;
 
-			FVector Min, Max;
-			PrimitiveComponent->GetWorldAABB(Min, Max);
-			FAABB WorldBounds(Min, Max);
-
-			StaticOctree.Insert(PrimitiveComponent, WorldBounds);
+			// 런타임에 생성된 오브젝트는 DynamicPrimitives에 추가
+			// 나중에 필요시 MoveToDynamic/MoveToStatic으로 이동 가능
+			DynamicPrimitives.push_back(TObjectPtr(PrimitiveComponent));
 		}
 	}
 }
 
 void ULevel::SetSelectedActor(AActor* InActor)
 {
-	// Set Selected Actor
-	if (SelectedActor)
-	{
-		for (auto& Component : SelectedActor->GetOwnedComponents())
-		{
-			if (Component->GetComponentType() >= EComponentType::Primitive)
-			{
-				TObjectPtr<UPrimitiveComponent> PrimitiveComponent = Cast<UPrimitiveComponent>(Component);
-				if (PrimitiveComponent->IsVisible())
-				{
-					PrimitiveComponent->SetColor({ 0.f, 0.f, 0.f, 0.f });
-				}
-			}
-		}
-	}
-
 	if (InActor != SelectedActor)
 	{
 		UUIManager::GetInstance().OnSelectedActorChanged(InActor);
 	}
 	SelectedActor = InActor;
-
-	if (SelectedActor)
-	{
-		for (auto& Component : SelectedActor->GetOwnedComponents())
-		{
-			if (Component->GetComponentType() >= EComponentType::Primitive)
-			{
-				TObjectPtr<UPrimitiveComponent> PrimitiveComponent = Cast<UPrimitiveComponent>(Component);
-				if (PrimitiveComponent->IsVisible())
-				{
-					PrimitiveComponent->SetColor({ 1.f, 0.8f, 0.2f, 0.4f });
-				}
-			}
-		}
-	}
 }
 
 // Level에서 Actor 제거하는 함수

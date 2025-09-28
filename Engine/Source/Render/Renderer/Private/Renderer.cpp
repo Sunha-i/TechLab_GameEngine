@@ -409,7 +409,12 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 	// 렌더링 콜백 함수
 	auto RenderCallback = [&renderedPrimitiveCount, ViewMode, this](UPrimitiveComponent* primitive, const void* context) -> void
 	{
-		if (!primitive || !primitive->IsVisible()) return;
+		if (!primitive) return;
+		if (!primitive->IsVisible())
+		{
+			UE_LOG("Renderer: Primitive %p not visible, skipping render", primitive);
+			return;
+		}
 
 		// 카운트 증가
 		renderedPrimitiveCount++;
@@ -446,15 +451,22 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 	const auto& DynamicPrimitives = CurrentLevel->GetDynamicPrimitives();
 	for (UPrimitiveComponent* DynPrim : DynamicPrimitives)
 	{
-		if (DynPrim && DynPrim->IsVisible())
+		if (!DynPrim)
 		{
-			FVector WorldMin, WorldMax;
-			DynPrim->GetWorldAABB(WorldMin, WorldMax);
-			if (ViewFrustum.IsBoxInFrustum(FAABB(WorldMin, WorldMax)))
-			{
-				RenderCallback(DynPrim, nullptr);
-			}
+			continue;
 		}
+		if (!DynPrim->IsVisible())
+		{
+			continue;
+		}
+		FVector WorldMin, WorldMax;
+		DynPrim->GetWorldAABB(WorldMin, WorldMax);
+		bool bInFrustum = ViewFrustum.IsBoxInFrustum(FAABB(WorldMin, WorldMax));
+		if (!bInFrustum)
+		{
+			continue;
+		}
+		RenderCallback(DynPrim, nullptr);
 	}
 
 	// 임시로 빈 배열을 만들어 기존 로직과 호환성 유지
@@ -751,6 +763,7 @@ void URenderer::RenderBillboard(UBillBoardComponent* InBillBoardComp, UCamera* I
 
 void URenderer::RenderPrimitiveDefault(UPrimitiveComponent* InPrimitiveComp, ID3D11RasterizerState* InRasterizerState)
 {
+
 	// Update pipeline info
 	FPipelineInfo PipelineInfo = {
 		DefaultInputLayout,
@@ -781,7 +794,6 @@ void URenderer::RenderPrimitiveDefault(UPrimitiveComponent* InPrimitiveComp, ID3
 		Pipeline->SetIndexBuffer(InPrimitiveComp->GetIndexBuffer(), 0);
 		Pipeline->DrawIndexed(InPrimitiveComp->GetNumIndices(), 0, 0);
 	}
-	// Draw vertex
 	else
 	{
 		Pipeline->Draw(static_cast<uint32>(InPrimitiveComp->GetNumVertices()), 0);

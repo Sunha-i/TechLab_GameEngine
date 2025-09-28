@@ -52,7 +52,7 @@ protected:
 	uint32 NumVertices = 0;
 	uint32 NumIndices = 0;
 
-	FVector4 Color = FVector4{ 0.f,0.f,0.f,0.f };
+	FVector4 Color = FVector4{ 1.f,1.f,1.f,1.f };
 
 	D3D11_PRIMITIVE_TOPOLOGY Topology = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 	FRenderState RenderState = {};
