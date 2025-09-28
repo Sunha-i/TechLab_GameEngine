@@ -175,3 +175,24 @@ void UPrimitiveComponent::GetWorldAABB(FVector& OutMin, FVector& OutMax) const
 		bWorldAABBDirty = false;
 	}
 }
+
+void UPrimitiveComponent::UpdateOcclusionState(bool bIsOccludedThisFrame) const
+{
+	if (bIsOccludedThisFrame)
+	{
+		// 가려진 프레임 수 증가
+		ConsecutiveOccludedFrames++;
+
+		// 5프레임 이상 연속으로 가려지면 실제 컬링
+		if (ConsecutiveOccludedFrames >= 5)
+		{
+			bShouldCullForOcclusion = true;
+		}
+	}
+	else
+	{
+		// 보이는 순간 즉시 컬링 해제
+		ConsecutiveOccludedFrames = 0;
+		bShouldCullForOcclusion = false;
+	}
+}

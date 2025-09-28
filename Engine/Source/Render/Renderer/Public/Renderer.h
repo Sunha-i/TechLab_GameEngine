@@ -138,6 +138,7 @@ public:
 	mutable FVector LastCameraRotation = FVector::ZeroVector();
 	mutable bool bCameraMovedSignificantly = false;
 
+
 	// Test functions
 	void TestComputeShaderExecution() const;
 
@@ -175,6 +176,7 @@ private:
 
 	ID3D11DepthStencilState* DefaultDepthStencilState = nullptr;
 	ID3D11DepthStencilState* DisabledDepthStencilState = nullptr;
+	ID3D11DepthStencilState* ReadOnlyDepthStencilState = nullptr;  // Z-Test O, Z-Write X
 	ID3D11Buffer* ConstantBufferModels = nullptr;
 	ID3D11Buffer* ConstantBufferViewProj = nullptr;
 	ID3D11Buffer* ConstantBufferColor = nullptr;

@@ -14,7 +14,6 @@ cbuffer HZBConstants : register(b0)
     uint2 SourceDimensions;     // Dimensions of the source texture
     uint2 TargetDimensions;     // Dimensions of the target mip level
     uint MipLevel;              // Current mip level being generated
-    float3 Padding;
 };
 
 // Sample the source texture with bounds checking
@@ -38,7 +37,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     if (MipLevel == 0)
     {
         // Level 0: Direct copy from source depth buffer
-        maxDepth = SourceTexture[targetCoord];
+		maxDepth = SourceTexture[targetCoord];
         OutputTexture[targetCoord] = maxDepth;
     }
     else

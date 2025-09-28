@@ -105,6 +105,19 @@ void URenderer::CreateDepthStencilState()
 	DisabledDescription.StencilEnable = FALSE;
 
 	GetDevice()->CreateDepthStencilState(&DisabledDescription, &DisabledDepthStencilState);
+
+	// Read-Only Depth Stencil 설정 (Z-Test O, Z-Write X) - 디버깅 요소용
+	D3D11_DEPTH_STENCIL_DESC ReadOnlyDescription = {};
+
+	ReadOnlyDescription.DepthEnable = TRUE;          // Depth 테스트는 수행
+	ReadOnlyDescription.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;  // Depth 쓰기는 비활성화
+	ReadOnlyDescription.DepthFunc = D3D11_COMPARISON_LESS;
+
+	ReadOnlyDescription.StencilEnable = FALSE;
+	ReadOnlyDescription.StencilReadMask = D3D11_DEFAULT_STENCIL_READ_MASK;
+	ReadOnlyDescription.StencilWriteMask = D3D11_DEFAULT_STENCIL_WRITE_MASK;
+
+	GetDevice()->CreateDepthStencilState(&ReadOnlyDescription, &ReadOnlyDepthStencilState);
 }
 
 /**
@@ -232,6 +245,12 @@ void URenderer::ReleaseDepthStencilState()
 	{
 		DisabledDepthStencilState->Release();
 		DisabledDepthStencilState = nullptr;
+	}
+
+	if (ReadOnlyDepthStencilState)
+	{
+		ReadOnlyDepthStencilState->Release();
+		ReadOnlyDepthStencilState = nullptr;
 	}
 
 	// 렌더 타겟을 초기화
@@ -400,8 +419,14 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 				FVector WorldMin, WorldMax;
 				Primitive->GetWorldAABB(WorldMin, WorldMax);
 
-				// Occlusion Culling 테스트 (보수적으로)
-				if (!IsOccluded(WorldMin, WorldMax, InCurrentCamera))
+				// 현재 프레임에서의 Occlusion 테스트
+				bool bIsOccludedThisFrame = IsOccluded(WorldMin, WorldMax, InCurrentCamera);
+
+				// 객체의 occlusion 상태 업데이트 (3프레임 연속 시스템)
+				Primitive->UpdateOcclusionState(bIsOccludedThisFrame);
+
+				// 3프레임 이상 연속으로 가려진 경우에만 실제 컬링
+				if (!Primitive->ShouldCullForOcclusion())
 				{
 					OcclusionCulledPrimitives.push_back(Primitive);
 				}
@@ -488,9 +513,10 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
  */
 void URenderer::RenderPrimitive(const FEditorPrimitive& InPrimitive, const FRenderState& InRenderState)
 {
-	// Always visible 옵션에 따라 Depth 테스트 여부 결정
+	// 에디터 프리미티브는 ReadOnly Depth 사용 (HZB 오염 방지)
+	// Always visible인 경우에만 완전히 비활성화
 	ID3D11DepthStencilState* DepthStencilState =
-		InPrimitive.bShouldAlwaysVisible ? DisabledDepthStencilState : DefaultDepthStencilState;
+		InPrimitive.bShouldAlwaysVisible ? DisabledDepthStencilState : ReadOnlyDepthStencilState;
 
 	ID3D11RasterizerState* RasterizerState = GetRasterizerState(InRenderState);
 
@@ -530,9 +556,10 @@ void URenderer::RenderPrimitive(const FEditorPrimitive& InPrimitive, const FRend
 void URenderer::RenderPrimitiveIndexed(const FEditorPrimitive& InPrimitive, const FRenderState& InRenderState,
 	bool bInUseBaseConstantBuffer, uint32 InStride, uint32 InIndexBufferStride)
 {
-	// Always visible 옵션에 따라 Depth 테스트 여부 결정
+	// 에디터 프리미티브는 ReadOnly Depth 사용 (HZB 오염 방지)
+	// Always visible인 경우에만 완전히 비활성화
 	ID3D11DepthStencilState* DepthStencilState =
-		InPrimitive.bShouldAlwaysVisible ? DisabledDepthStencilState : DefaultDepthStencilState;
+		InPrimitive.bShouldAlwaysVisible ? DisabledDepthStencilState : ReadOnlyDepthStencilState;
 
 	ID3D11RasterizerState* RasterizerState = GetRasterizerState(InRenderState);
 
@@ -2042,6 +2069,8 @@ bool URenderer::ProjectAABBToScreen(const FVector& worldMin, const FVector& worl
 	float minScreenY = FLT_MAX, maxScreenY = -FLT_MAX;
 	float minDepth = FLT_MAX;
 	bool hasValidProjection = false;
+	int validCorners = 0;
+	int behindCamera = 0;
 
 	// 각 꼭짓점을 스크린 공간으로 투영
 	for (int i = 0; i < 8; i++)
@@ -2051,31 +2080,49 @@ bool URenderer::ProjectAABBToScreen(const FVector& worldMin, const FVector& worl
 		// ViewProjection 변환
 		FVector4 clipPos = worldPos * viewProj.View * viewProj.Projection;
 
-		// 동차 나누기 (Perspective divide)
-		if (clipPos.W > 0.001f)  // 카메라 뒤에 있는 점 제외
+		// 클리핑 공간에서 W 체크
+		if (clipPos.W <= 0.001f)  // 카메라 뒤에 있는 점
 		{
-			clipPos.X /= clipPos.W;
-			clipPos.Y /= clipPos.W;
-			clipPos.Z /= clipPos.W;
-
-			// NDC(-1~1)를 스크린 좌표(0~width, 0~height)로 변환
-			float screenX = (clipPos.X + 1.0f) * 0.5f * viewport.Width;
-			float screenY = (1.0f - clipPos.Y) * 0.5f * viewport.Height;  // Y축 뒤집기
-			float depth = clipPos.Z;  // 0~1 범위의 깊이
-
-			minScreenX = std::min(minScreenX, screenX);
-			maxScreenX = std::max(maxScreenX, screenX);
-			minScreenY = std::min(minScreenY, screenY);
-			maxScreenY = std::max(maxScreenY, screenY);
-			minDepth = std::min(minDepth, depth);
-
-			hasValidProjection = true;
+			behindCamera++;
+			continue;
 		}
+
+		// 동차 나누기 (Perspective divide)
+		float invW = 1.0f / clipPos.W;
+		clipPos.X *= invW;
+		clipPos.Y *= invW;
+		clipPos.Z *= invW;
+
+		// NDC 범위 체크 (-1 ~ 1)
+		if (clipPos.X < -1.5f || clipPos.X > 1.5f ||
+			clipPos.Y < -1.5f || clipPos.Y > 1.5f ||
+			clipPos.Z < -0.1f || clipPos.Z > 1.1f)
+		{
+			// 약간의 여유를 두고 범위를 벗어나는 점은 클램핑
+			clipPos.X = std::max(-1.5f, std::min(1.5f, clipPos.X));
+			clipPos.Y = std::max(-1.5f, std::min(1.5f, clipPos.Y));
+			clipPos.Z = std::max(0.0f, std::min(1.0f, clipPos.Z));
+		}
+
+		// NDC(-1~1)를 스크린 좌표(0~width, 0~height)로 변환
+		float screenX = (clipPos.X + 1.0f) * 0.5f * viewport.Width;
+		float screenY = (1.0f - clipPos.Y) * 0.5f * viewport.Height;  // Y축 뒤집기
+		float depth = clipPos.Z;  // 0~1 범위의 깊이
+
+		minScreenX = std::min(minScreenX, screenX);
+		maxScreenX = std::max(maxScreenX, screenX);
+		minScreenY = std::min(minScreenY, screenY);
+		maxScreenY = std::max(maxScreenY, screenY);
+		minDepth = std::min(minDepth, depth);
+
+		hasValidProjection = true;
+		validCorners++;
 	}
 
-	if (!hasValidProjection)
+	// 모든 점이 카메라 뒤에 있거나, 유효한 점이 너무 적으면 실패
+	if (!hasValidProjection || validCorners < 2)
 	{
-		return false;  // 모든 점이 카메라 뒤에 있음
+		return false;
 	}
 
 	// 결과 계산 (적당한 보수적 확장)
@@ -2101,19 +2148,26 @@ bool URenderer::ProjectAABBToScreen(const FVector& worldMin, const FVector& worl
  */
 bool URenderer::IsOccluded(const FVector& worldMin, const FVector& worldMax, const UCamera* camera) const
 {
+	// 보수적 컬링을 위해 AABB를 확대 (더 큰 bounding box로 테스트)
+	// 이렇게 하면 더 큰 영역에서 테스트하므로 false negative 감소 (덜 적극적인 컬링)
+	FVector center = (worldMin + worldMax) * 0.5f;
+	FVector size = (worldMax - worldMin) * 3.0;  // 2배 확대 (보수적)
+	FVector conservativeMin = center - size * 0.5f;
+	FVector conservativeMax = center + size * 0.5f;
+
 	float screenX, screenY, width, height, minDepth;
 
-	// AABB를 스크린 공간으로 투영
-	if (!ProjectAABBToScreen(worldMin, worldMax, camera, screenX, screenY, width, height, minDepth))
+	// 확대된 AABB를 스크린 공간으로 투영
+	if (!ProjectAABBToScreen(conservativeMin, conservativeMax, camera, screenX, screenY, width, height, minDepth))
 	{
 		return true;  // 투영 실패 = 화면 밖에 있음 = 컬링
 	}
 
 	// 화면 영역이 너무 작으면 컬링하지 않음 (적당히 보수적으로)
-	if (width < 3.0f || height < 3.0f)
-	{
-		return false;  // 매우 작은 객체는 가려짐 테스트 생략
-	}
+	//if (width < 10.0f || height < 10.0f)
+	//{
+	//	return false;  // 매우 작은 객체는 가려짐 테스트 생략
+	//}
 
 	// HZB에서 해당 영역의 최대 깊이 샘플링
 	float hzbMaxDepth = SampleHZBRect(screenX, screenY, width, height);
@@ -2125,9 +2179,59 @@ bool URenderer::IsOccluded(const FVector& worldMin, const FVector& worldMax, con
 
 	// Occlusion 테스트: HZB 최대 깊이 < 객체 최소 깊이 → 완전히 가려짐
 	// 적당한 bias로 false negative 방지하면서 컬링 효율성 유지
-	const float depthBias = 0.0003f;  // 적당한 bias
+	// 정규화된 깊이 비교 (부동소수점 정밀도 문제 해결)
+	// 깊이 범위에 비례한 상대적 bias 사용
+
+	// Multi-scale bias: 깊이 구간별로 최적화된 bias 적용
+	// 일반적인 상황에서는 0.0003이 잘 작동하지만 깊이별로 세분화
+
+	// 3프레임 연속 시스템과 함께 사용할 적당한 bias (안정적)
+	float depthBias = 0.0005f;
+
+	//// 깊이 구간별 최적화된 bias 적용
+	//if (minDepth < 0.93f) {
+	//	depthBias = 0.0005f;    // 근거리: 매우 정밀한 bias (높은 정밀도 구간)
+	//}
+	//else if (minDepth < 0.95f) {
+	//	depthBias = 0.0007f;     // 근-중거리: 작은 bias
+	//}
+	//else if (minDepth < 0.965f) {
+	//	depthBias = 0.001f;    // 근거리: 매우 정밀한 bias (높은 정밀도 구간)
+	//}
+	//else if (minDepth < 0.98f) {
+	//	depthBias = 0.0015f;     // 근-중거리: 작은 bias
+	//}
+	//else if (minDepth < 0.99f) {
+	//	depthBias = 0.002f;    // 근거리: 매우 정밀한 bias (높은 정밀도 구간)
+	//}
+	//else if (minDepth < 0.995f) {
+	//	depthBias = 0.003f;     // 근-중거리: 작은 bias
+	//}
+	//else
+	//{
+	//	depthBias = 0.005f;     // 근-중거리: 작은 bias
+	//}
+
 	bool isOccluded = (hzbMaxDepth + depthBias) < minDepth;
 
+	// 시점별 깊이 분포 및 카메라 속도 디버깅
+	static int totalTests = 0;
+	static int occludedCount = 0;
+	static float minHZBDepth = FLT_MAX;
+	static float maxHZBDepth = -FLT_MAX;
+	static float minObjDepth = FLT_MAX;
+	static float maxObjDepth = -FLT_MAX;
+	totalTests++;
+	if (isOccluded) occludedCount++;
+
+	// 깊이 범위 추적
+	if (hzbMaxDepth >= 0.0f)
+	{
+		minHZBDepth = std::min(minHZBDepth, hzbMaxDepth);
+		maxHZBDepth = std::max(maxHZBDepth, hzbMaxDepth);
+	}
+	minObjDepth = std::min(minObjDepth, minDepth);
+	maxObjDepth = std::max(maxObjDepth, minDepth);
 
 	return isOccluded;
 }
