@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Render/Renderer/Public/Renderer.h"
+#include <chrono>
 #include "Render/Renderer/Public/Pipeline.h"
 #include "Render/FontRenderer/Public/FontRenderer.h"
 #include "Component/Public/BillBoardComponent.h"
@@ -347,6 +348,11 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
     if (!CurrentLevel)
         return;
 
+	// 통계 초기화
+	uint32 totalStaticPrimitives = CurrentLevel->GetStaticOctree().GetObjectCount();
+	uint32 totalDynamicPrimitives = CurrentLevel->GetDynamicPrimitives().size();
+	OcclusionStats.TotalPrimitives = totalStaticPrimitives + totalDynamicPrimitives;
+
 	// Frustum Culling Test
     FFrustum ViewFrustum = InCurrentCamera->GetViewFrustum();
 
@@ -368,14 +374,71 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 		}
 	}
 
-    // 60프레임마다 Frustum Culling 결과 출력
+	// Frustum Culling 통계
+	OcclusionStats.FrustumCulledPrimitives = OcclusionStats.TotalPrimitives - VisiblePrimitives.size();
+
+	// HZB 캐시 생성 (매 프레임 1회만)
+	CacheHZBForOcclusion();
+
+	// Occlusion Culling Test (Frustum Culling 후에 적용)
+	TArray<UPrimitiveComponent*> OcclusionCulledPrimitives;
+	uint32 occludedCount = 0;
+
+	// Occlusion Culling 성능 측정 시작
+	auto occlusionStart = std::chrono::high_resolution_clock::now();
+
+	for (UPrimitiveComponent* Primitive : VisiblePrimitives)
+	{
+		if (Primitive && Primitive->IsVisible())
+		{
+			FVector WorldMin, WorldMax;
+			Primitive->GetWorldAABB(WorldMin, WorldMax);
+
+			// Occlusion Culling 테스트
+			if (!IsOccluded(WorldMin, WorldMax, InCurrentCamera))
+			{
+				OcclusionCulledPrimitives.push_back(Primitive);
+			}
+			else
+			{
+				occludedCount++;
+			}
+		}
+	}
+
+	// Occlusion Culling 성능 측정 종료
+	auto occlusionEnd = std::chrono::high_resolution_clock::now();
+	auto occlusionDuration = std::chrono::duration_cast<std::chrono::microseconds>(occlusionEnd - occlusionStart);
+	OcclusionStats.OcclusionCullingTimeMs = occlusionDuration.count() / 1000.0f;
+
+	// 통계 업데이트
+	OcclusionStats.OcclusionCulledPrimitives = occludedCount;
+	OcclusionStats.RenderedPrimitives = OcclusionCulledPrimitives.size();
+
+    // 60프레임마다 상세한 Culling 결과 출력
     static int renderFrameCount = 0;
     renderFrameCount++;
 
     if (renderFrameCount % 60 == 0)
     {
-        UE_LOG("Renderer: Frustum Culling - %zu개 메인 오브젝트 렌더링", VisiblePrimitives.size());
+        float frustumCullingRate = (OcclusionStats.TotalPrimitives > 0) ?
+            (float)OcclusionStats.FrustumCulledPrimitives / OcclusionStats.TotalPrimitives * 100.0f : 0.0f;
+        float occlusionCullingRate = (VisiblePrimitives.size() > 0) ?
+            (float)OcclusionStats.OcclusionCulledPrimitives / VisiblePrimitives.size() * 100.0f : 0.0f;
+        float totalCullingRate = (OcclusionStats.TotalPrimitives > 0) ?
+            (float)(OcclusionStats.FrustumCulledPrimitives + OcclusionStats.OcclusionCulledPrimitives) / OcclusionStats.TotalPrimitives * 100.0f : 0.0f;
+
+        UE_LOG("=== Culling Statistics (Frame %d) ===", renderFrameCount);
+        UE_LOG("Total Primitives: %u", OcclusionStats.TotalPrimitives);
+        UE_LOG("Frustum Culled: %u (%.1f%%)", OcclusionStats.FrustumCulledPrimitives, frustumCullingRate);
+        UE_LOG("Occlusion Culled: %u (%.1f%%)", OcclusionStats.OcclusionCulledPrimitives, occlusionCullingRate);
+        UE_LOG("Final Rendered: %u (%.1f%% reduction)", OcclusionStats.RenderedPrimitives, totalCullingRate);
+        UE_LOG("Occlusion Test Time: %.2fms", OcclusionStats.OcclusionCullingTimeMs);
+        UE_LOG("=======================================");
     }
+
+	// 최종 렌더링할 프리미티브 목록 업데이트
+	VisiblePrimitives = std::move(OcclusionCulledPrimitives);
 
 	// Get view mode from editor
     const EViewModeIndex ViewMode = ULevelManager::GetInstance().GetEditor()->GetViewMode();
@@ -1870,4 +1933,271 @@ float URenderer::SampleHZBRegionMaxDepth(uint32 mipLevel, uint32 startX, uint32 
 
 	stagingTexture->Release();
 	return maxDepth;
+}
+
+/**
+ * @brief 캐시된 HZB 데이터에서 빠른 샘플링 함수 (CPU 기반)
+ * @param screenX 스크린 공간 X 좌표 (0~화면너비)
+ * @param screenY 스크린 공간 Y 좌표 (0~화면높이)
+ * @param width 샘플링할 영역의 너비
+ * @param height 샘플링할 영역의 높이
+ * @return 해당 영역의 최대 깊이값 (0.0~1.0), 실패시 -1.0
+ */
+float URenderer::SampleHZBRect(float screenX, float screenY, float width, float height) const
+{
+	// 캐시가 유효하지 않으면 실패
+	if (!bHZBCacheValid || CachedHZBLevel3.empty() || CachedHZBWidth == 0 || CachedHZBHeight == 0)
+	{
+		return -1.0f;
+	}
+
+	if (width <= 0.0f || height <= 0.0f)
+	{
+		return -1.0f;
+	}
+
+	// mipLevel 3 (1/8 해상도) 좌표로 변환
+	float mipScale = 1.0f / 8.0f;  // mipLevel 3 = 1/8
+	uint32 mipX = static_cast<uint32>(screenX * mipScale);
+	uint32 mipY = static_cast<uint32>(screenY * mipScale);
+	uint32 mipWidth = std::max(1u, static_cast<uint32>(width * mipScale));
+	uint32 mipHeight = std::max(1u, static_cast<uint32>(height * mipScale));
+
+	// 경계 체크
+	if (mipX >= CachedHZBWidth || mipY >= CachedHZBHeight)
+	{
+		return -1.0f;
+	}
+
+	// 영역 클램핑
+	mipWidth = std::min(mipWidth, CachedHZBWidth - mipX);
+	mipHeight = std::min(mipHeight, CachedHZBHeight - mipY);
+
+	// 캐시된 데이터에서 직접 최대값 찾기 (CPU에서 빠른 처리)
+	float maxDepth = 0.0f;
+	for (uint32 y = mipY; y < mipY + mipHeight; ++y)
+	{
+		for (uint32 x = mipX; x < mipX + mipWidth; ++x)
+		{
+			uint32 index = y * CachedHZBWidth + x;
+			if (index < CachedHZBLevel3.size())
+			{
+				maxDepth = std::max(maxDepth, CachedHZBLevel3[index]);
+			}
+		}
+	}
+
+	return maxDepth;
+}
+
+/**
+ * @brief 월드 공간 AABB를 스크린 공간으로 투영하는 함수
+ * @param worldMin AABB 최소 좌표 (월드 공간)
+ * @param worldMax AABB 최대 좌표 (월드 공간)
+ * @param camera 현재 카메라
+ * @param outScreenX 출력: 스크린 공간 X 좌표
+ * @param outScreenY 출력: 스크린 공간 Y 좌표
+ * @param outWidth 출력: 스크린 공간 너비
+ * @param outHeight 출력: 스크린 공간 높이
+ * @param outMinDepth 출력: 최소 깊이값 (0.0~1.0)
+ * @return 투영 성공 여부
+ */
+bool URenderer::ProjectAABBToScreen(const FVector& worldMin, const FVector& worldMax, const UCamera* camera,
+	float& outScreenX, float& outScreenY, float& outWidth, float& outHeight, float& outMinDepth) const
+{
+	if (!camera || !DeviceResources)
+	{
+		return false;
+	}
+
+	const FViewProjConstants& viewProj = camera->GetFViewProjConstants();
+	const D3D11_VIEWPORT& viewport = DeviceResources->GetViewportInfo();
+
+	// AABB의 8개 꼭짓점 생성
+	FVector corners[8] = {
+		FVector(worldMin.X, worldMin.Y, worldMin.Z),
+		FVector(worldMax.X, worldMin.Y, worldMin.Z),
+		FVector(worldMin.X, worldMax.Y, worldMin.Z),
+		FVector(worldMax.X, worldMax.Y, worldMin.Z),
+		FVector(worldMin.X, worldMin.Y, worldMax.Z),
+		FVector(worldMax.X, worldMin.Y, worldMax.Z),
+		FVector(worldMin.X, worldMax.Y, worldMax.Z),
+		FVector(worldMax.X, worldMax.Y, worldMax.Z)
+	};
+
+	float minScreenX = FLT_MAX, maxScreenX = -FLT_MAX;
+	float minScreenY = FLT_MAX, maxScreenY = -FLT_MAX;
+	float minDepth = FLT_MAX;
+	bool hasValidProjection = false;
+
+	// 각 꼭짓점을 스크린 공간으로 투영
+	for (int i = 0; i < 8; i++)
+	{
+		FVector4 worldPos(corners[i].X, corners[i].Y, corners[i].Z, 1.0f);
+
+		// ViewProjection 변환
+		FVector4 clipPos = worldPos * viewProj.View * viewProj.Projection;
+
+		// 동차 나누기 (Perspective divide)
+		if (clipPos.W > 0.001f)  // 카메라 뒤에 있는 점 제외
+		{
+			clipPos.X /= clipPos.W;
+			clipPos.Y /= clipPos.W;
+			clipPos.Z /= clipPos.W;
+
+			// NDC(-1~1)를 스크린 좌표(0~width, 0~height)로 변환
+			float screenX = (clipPos.X + 1.0f) * 0.5f * viewport.Width;
+			float screenY = (1.0f - clipPos.Y) * 0.5f * viewport.Height;  // Y축 뒤집기
+			float depth = clipPos.Z;  // 0~1 범위의 깊이
+
+			minScreenX = std::min(minScreenX, screenX);
+			maxScreenX = std::max(maxScreenX, screenX);
+			minScreenY = std::min(minScreenY, screenY);
+			maxScreenY = std::max(maxScreenY, screenY);
+			minDepth = std::min(minDepth, depth);
+
+			hasValidProjection = true;
+		}
+	}
+
+	if (!hasValidProjection)
+	{
+		return false;  // 모든 점이 카메라 뒤에 있음
+	}
+
+	// 결과 계산
+	outScreenX = std::max(0.0f, minScreenX);
+	outScreenY = std::max(0.0f, minScreenY);
+	outWidth = std::min(viewport.Width, maxScreenX) - outScreenX;
+	outHeight = std::min(viewport.Height, maxScreenY) - outScreenY;
+	outMinDepth = std::max(0.0f, std::min(1.0f, minDepth));
+
+	// 유효한 영역인지 확인
+	return outWidth > 0.0f && outHeight > 0.0f;
+}
+
+/**
+ * @brief 객체가 가려져 있는지 확인하는 함수
+ * @param worldMin AABB 최소 좌표 (월드 공간)
+ * @param worldMax AABB 최대 좌표 (월드 공간)
+ * @param camera 현재 카메라
+ * @return true면 가려져 있음 (렌더링 불필요), false면 보임 (렌더링 필요)
+ */
+bool URenderer::IsOccluded(const FVector& worldMin, const FVector& worldMax, const UCamera* camera) const
+{
+	float screenX, screenY, width, height, minDepth;
+
+	// AABB를 스크린 공간으로 투영
+	if (!ProjectAABBToScreen(worldMin, worldMax, camera, screenX, screenY, width, height, minDepth))
+	{
+		return true;  // 투영 실패 = 화면 밖에 있음 = 컬링
+	}
+
+	// 화면 영역이 너무 작으면 컬링하지 않음 (픽셀 단위 이하)
+	if (width < 1.0f || height < 1.0f)
+	{
+		return false;  // 너무 작은 객체는 가려짐 테스트 생략
+	}
+
+	// HZB에서 해당 영역의 최대 깊이 샘플링
+	float hzbMaxDepth = SampleHZBRect(screenX, screenY, width, height);
+
+	if (hzbMaxDepth < 0.0f)
+	{
+		return false;  // HZB 샘플링 실패 = 안전하게 보이는 것으로 처리
+	}
+
+	// Occlusion 테스트: HZB 최대 깊이 < 객체 최소 깊이 → 완전히 가려짐
+	// 최소한의 바이어스로 정확도 향상
+	const float depthBias = 0.00001f;  // 더 작은 bias 사용
+	return (hzbMaxDepth + depthBias) < minDepth;
+}
+
+/**
+ * @brief HZB mipLevel 3를 CPU 메모리로 캐시하는 함수
+ */
+void URenderer::CacheHZBForOcclusion() const
+{
+	if (!DeviceResources || !HZBTextures[3])
+	{
+		bHZBCacheValid = false;
+		return;
+	}
+
+	const D3D11_VIEWPORT& viewport = DeviceResources->GetViewportInfo();
+	CachedHZBWidth = static_cast<uint32>(viewport.Width) / 8;  // mipLevel 3 = 1/8 해상도
+	CachedHZBHeight = static_cast<uint32>(viewport.Height) / 8;
+
+	// 최소 크기 보장
+	CachedHZBWidth = std::max(1u, CachedHZBWidth);
+	CachedHZBHeight = std::max(1u, CachedHZBHeight);
+
+	// 캐시 배열 크기 조정
+	CachedHZBLevel3.resize(CachedHZBWidth * CachedHZBHeight);
+
+	// 스테이징 텍스처 생성 (전체 mipLevel 3 복사용)
+	D3D11_TEXTURE2D_DESC stagingDesc = {};
+	stagingDesc.Width = CachedHZBWidth;
+	stagingDesc.Height = CachedHZBHeight;
+	stagingDesc.MipLevels = 1;
+	stagingDesc.ArraySize = 1;
+	stagingDesc.Format = DXGI_FORMAT_R32_FLOAT;
+	stagingDesc.SampleDesc.Count = 1;
+	stagingDesc.SampleDesc.Quality = 0;
+	stagingDesc.Usage = D3D11_USAGE_STAGING;
+	stagingDesc.BindFlags = 0;
+	stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	stagingDesc.MiscFlags = 0;
+
+	ID3D11Texture2D* stagingTexture = nullptr;
+	HRESULT hr = GetDevice()->CreateTexture2D(&stagingDesc, nullptr, &stagingTexture);
+	if (FAILED(hr))
+	{
+		bHZBCacheValid = false;
+		return;
+	}
+
+	// 전체 mipLevel 3 텍스처를 스테이징으로 복사
+	GetDeviceContext()->CopyResource(stagingTexture, HZBTextures[3]);
+
+	// CPU에서 데이터 읽기
+	D3D11_MAPPED_SUBRESOURCE mappedResource = {};
+	hr = GetDeviceContext()->Map(stagingTexture, 0, D3D11_MAP_READ, 0, &mappedResource);
+
+	if (SUCCEEDED(hr))
+	{
+		float* sourceData = static_cast<float*>(mappedResource.pData);
+		uint32 sourceRowPitch = mappedResource.RowPitch / sizeof(float);
+
+		// 데이터 복사
+		for (uint32 y = 0; y < CachedHZBHeight; ++y)
+		{
+			for (uint32 x = 0; x < CachedHZBWidth; ++x)
+			{
+				uint32 sourceIndex = y * sourceRowPitch + x;
+				uint32 destIndex = y * CachedHZBWidth + x;
+				CachedHZBLevel3[destIndex] = sourceData[sourceIndex];
+			}
+		}
+
+		GetDeviceContext()->Unmap(stagingTexture, 0);
+		bHZBCacheValid = true;
+	}
+	else
+	{
+		bHZBCacheValid = false;
+	}
+
+	stagingTexture->Release();
+}
+
+/**
+ * @brief 캐시된 HZB 데이터 해제 함수
+ */
+void URenderer::ReleaseCachedHZB() const
+{
+	CachedHZBLevel3.clear();
+	bHZBCacheValid = false;
+	CachedHZBWidth = 0;
+	CachedHZBHeight = 0;
 }

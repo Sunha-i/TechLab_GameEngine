@@ -104,6 +104,35 @@ public:
 	float SampleHZBDepth(uint32 mipLevel, uint32 x, uint32 y) const;
 	float SampleHZBRegionMaxDepth(uint32 mipLevel, uint32 startX, uint32 startY, uint32 width, uint32 height) const;
 
+	// Occlusion Culling 전용 HZB 샘플링 함수
+	float SampleHZBRect(float screenX, float screenY, float width, float height) const;
+
+	// HZB 캐시 관리
+	void CacheHZBForOcclusion() const;
+	void ReleaseCachedHZB() const;
+
+	// Occlusion Culling 유틸리티 함수들
+	bool ProjectAABBToScreen(const FVector& worldMin, const FVector& worldMax, const UCamera* camera,
+		float& outScreenX, float& outScreenY, float& outWidth, float& outHeight, float& outMinDepth) const;
+	bool IsOccluded(const FVector& worldMin, const FVector& worldMax, const UCamera* camera) const;
+
+	// 성능 통계 및 디버깅
+	struct FOcclusionCullingStats
+	{
+		uint32 TotalPrimitives = 0;
+		uint32 FrustumCulledPrimitives = 0;
+		uint32 OcclusionCulledPrimitives = 0;
+		uint32 RenderedPrimitives = 0;
+		float OcclusionCullingTimeMs = 0.0f;
+	};
+	mutable FOcclusionCullingStats OcclusionStats;
+
+	// HZB mipLevel 3 캐시 (CPU 메모리)
+	mutable TArray<float> CachedHZBLevel3;
+	mutable uint32 CachedHZBWidth = 0;
+	mutable uint32 CachedHZBHeight = 0;
+	mutable bool bHZBCacheValid = false;
+
 	// Test functions
 	void TestComputeShaderExecution() const;
 
