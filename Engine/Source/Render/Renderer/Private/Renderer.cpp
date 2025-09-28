@@ -17,6 +17,7 @@
 #include "Texture/Public/Texture.h"
 #include "Texture/Public/TextureRenderProxy.h"
 #include "Source/Component/Mesh/Public/StaticMesh.h"
+#include "Render/Spatial/Public/Frustum.h"
 
 IMPLEMENT_SINGLETON_CLASS_BASE(URenderer)
 
@@ -293,50 +294,60 @@ void URenderer::RenderBegin() const
  */
 void URenderer::RenderLevel(UCamera* InCurrentCamera)
 {
-	// Level 없으면 Early Return
-	if (!ULevelManager::GetInstance().GetCurrentLevel())
+    // Level 없으면 Early Return
+    ULevel* CurrentLevel = ULevelManager::GetInstance().GetCurrentLevel();
+    if (!CurrentLevel)
+        return;
+
+	// Frustum Culling Test
+    FFrustum ViewFrustum = InCurrentCamera->GetViewFrustum();
+
+	// Retrieve visible primitives from the static Octree
+    TArray<UPrimitiveComponent*> VisiblePrimitives = CurrentLevel->GetStaticOctree().QueryFrustum(ViewFrustum);
+
+	// Iterate over all primitives in the dynamic array
+	const auto& DynamicPrimitives = CurrentLevel->GetDynamicPrimitives();
+	for (UPrimitiveComponent* DynPrim : DynamicPrimitives)
 	{
-		return;
+		if (DynPrim && DynPrim->IsVisible())
+		{
+			FVector WorldMin, WorldMax;
+			DynPrim->GetWorldAABB(WorldMin, WorldMax);
+			if (ViewFrustum.IsBoxInFrustum(FAABB(WorldMin, WorldMax)))
+			{
+				VisiblePrimitives.push_back(DynPrim);
+			}
+		}
 	}
 
-	TObjectPtr<UBillBoardComponent> BillBoard = nullptr;
+    UE_LOG("Renderer: Frustum Culling - %zu개 메인 오브젝트 렌더링", VisiblePrimitives.size());
+
+	// Get view mode from editor
+    const EViewModeIndex ViewMode = ULevelManager::GetInstance().GetEditor()->GetViewMode();
+
 	// Render Primitive
-	for (auto& PrimitiveComponent : ULevelManager::GetInstance().GetCurrentLevel()->GetLevelPrimitiveComponents())
-	{
-		// TODO(KHJ) Visible 여기서 Control 하고 있긴 한데 맞는지 Actor 단위 렌더링 할 때도 이렇게 써야할지 고민 필요
-		if (!PrimitiveComponent || !PrimitiveComponent->IsVisible())
-		{
-			continue;
-		}
+	for (auto& PrimitiveComponent : VisiblePrimitives)
+    {
+        if (!PrimitiveComponent || !PrimitiveComponent->IsVisible()) continue;
 
-		// Get view mode from editor
-		FRenderState RenderState = PrimitiveComponent->GetRenderState();
-		const EViewModeIndex ViewMode = ULevelManager::GetInstance().GetEditor()->GetViewMode();
-		if (ViewMode == EViewModeIndex::VMI_Wireframe)
-		{
-			RenderState.CullMode = ECullMode::None;
-			RenderState.FillMode = EFillMode::WireFrame;
-		}
-		ID3D11RasterizerState* LoadedRasterizerState = GetRasterizerState(RenderState);
+        FRenderState RenderState = PrimitiveComponent->GetRenderState();
+        if (ViewMode == EViewModeIndex::VMI_Wireframe)
+        {
+            RenderState.CullMode = ECullMode::None;
+            RenderState.FillMode = EFillMode::WireFrame;
+        }
+        ID3D11RasterizerState* LoadedRasterizerState = GetRasterizerState(RenderState);
 
-		switch (PrimitiveComponent->GetPrimitiveType())
-		{
-		case EPrimitiveType::BillBoard:
-			BillBoard = Cast<UBillBoardComponent>(PrimitiveComponent);
-			break;
-		case EPrimitiveType::StaticMesh:
-			RenderStaticMesh(Cast<UStaticMeshComponent>(PrimitiveComponent), LoadedRasterizerState);
-			break;
-		default:
-			RenderPrimitiveDefault(PrimitiveComponent, LoadedRasterizerState);
-			break;
-		}
-	}
-
-	if (BillBoard)
-	{
-		RenderBillboard(BillBoard, InCurrentCamera);
-	}
+        switch (PrimitiveComponent->GetPrimitiveType())
+        {
+            case EPrimitiveType::StaticMesh:
+                RenderStaticMesh(Cast<UStaticMeshComponent>(PrimitiveComponent), LoadedRasterizerState);
+                break;
+            default:
+                RenderPrimitiveDefault(PrimitiveComponent, LoadedRasterizerState);
+                break;
+        }
+    }
 }
 
 /**

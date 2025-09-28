@@ -108,7 +108,33 @@ void ULevel::Serialize(const bool bInIsLoading, JSON& InOutHandle)
 
 void ULevel::Init()
 {
-	// TEST CODE
+	// 월드 전체 범위 지정 (씬 크기에 맞게 조정 가능)
+	FAABB WorldBounds(FVector(-10000, -10000, -10000), FVector(10000, 10000, 10000));
+	StaticOctree.Initialize(WorldBounds);
+
+	// 레벨 안의 모든 액터 → PrimitiveComponent 순회해서 Octree에 삽입
+	for (auto& Actor : LevelActors)
+	{
+		if (!Actor) continue;
+		for (auto& Component : Actor->GetOwnedComponents())
+		{
+			if (Component->GetComponentType() >= EComponentType::Primitive)
+			{
+				UPrimitiveComponent* PrimitiveComponent = Cast<UPrimitiveComponent>(Component);
+				if (!PrimitiveComponent) continue;
+
+				// 빌보드 컴포넌트는 Octree에 삽입하지 않음
+				if (PrimitiveComponent->GetPrimitiveType() == EPrimitiveType::BillBoard)
+					continue;
+
+				FVector Min, Max;
+				PrimitiveComponent->GetWorldAABB(Min, Max);
+				FAABB WorldBounds(Min, Max);
+
+				StaticOctree.Insert(PrimitiveComponent, WorldBounds);
+			}
+		}
+	}
 }
 
 void ULevel::Update()
@@ -116,20 +142,11 @@ void ULevel::Update()
 	// Process Delayed Task
 	ProcessPendingDeletions();
 
-	uint64 AllocatedByte = GetAllocatedBytes();
-	uint32 AllocatedCount = GetAllocatedCount();
-
-	LevelPrimitiveComponents.clear();
-	//Deprecated : EditorPrimitive는 에디터에서 처리
-	//EditorPrimitiveComponents.clear();
-
-	//AActor* pOldActor = nullptr;
 	for (auto& Actor : LevelActors)
 	{
 		if (Actor)
 		{
 			Actor->Tick();
-			AddLevelPrimitiveComponent(Actor);
 		}
 	}
 }
@@ -176,6 +193,15 @@ AActor* ULevel::SpawnActorToLevel(UClass* InActorClass, const FName& InName)
 		}
 		LevelActors.push_back(TObjectPtr(NewActor));
 		NewActor->BeginPlay();
+
+		for (const auto& Comp : NewActor->GetOwnedComponents())
+		{
+			if (auto PrimitiveComp = Cast<UPrimitiveComponent>(Comp))
+			{
+				LevelPrimitiveComponents.push_back(PrimitiveComp);
+			}
+		}
+
 		return NewActor;
 	}
 
@@ -342,4 +368,18 @@ void ULevel::ProcessPendingDeletions()
 	}
 
 	UE_LOG("Level: 모든 지연 삭제 프로세스 완료");
+}
+
+void ULevel::MoveToDynamic(UPrimitiveComponent* InPrim)
+{
+	if (!InPrim) return;
+
+	// 이미 동적 배열에 있는지 확인 (중복 추가 방지)
+	for (const auto& DynPrim : DynamicPrimitives)
+	{
+		if (DynPrim == InPrim) return;
+	}
+	
+	StaticOctree.Remove(InPrim);
+	DynamicPrimitives.push_back(TObjectPtr(InPrim));
 }

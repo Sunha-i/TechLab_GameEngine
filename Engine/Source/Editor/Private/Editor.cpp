@@ -14,6 +14,7 @@
 #include "Manager/Config/Public/ConfigManager.h"
 #include "Manager/Time/Public/TimeManager.h"
 #include "Component/Public/PrimitiveComponent.h"
+#include "Component/Public/BillBoardComponent.h"
 #include "Level/Public/Level.h"
 #include "Global/Quaternion.h"
 #include "Utility/Public/ScopeCycleCounter.h"
@@ -122,15 +123,25 @@ void UEditor::Update()
 
 void UEditor::RenderEditor(UCamera* InCamera)
 {
-	// Grid, Axis 등 에디터 요소를 렌더링합니다.
 	BatchLines.Render();
 	Axis.Render();
 
-	// Gizmo 렌더링 시, 현재 활성화된 카메라의 위치를 전달해야 합니다.
+	// Render Gizmo & Billboard
 	if (InCamera)
 	{
 		AActor* SelectedActor = ULevelManager::GetInstance().GetCurrentLevel()->GetSelectedActor();
+		if (!SelectedActor) return;
+
 		Gizmo.RenderGizmo(SelectedActor, InCamera);
+
+		for (const auto& Comp : SelectedActor->GetOwnedComponents())
+        {
+			if (UBillBoardComponent* BillboardComp = Cast<UBillBoardComponent>(Comp.Get()))
+			{
+				URenderer::GetInstance().RenderBillboard(BillboardComp, InCamera);
+				break;	// Assume one billboard per actor
+			}
+        }
 	}
 }
 
@@ -458,10 +469,23 @@ void UEditor::ProcessMouseInput(ULevel* InLevel)
 	}
 	if (InputManager.IsKeyReleased(EKeyInput::MouseLeft))
 	{
+		// 드래그 끝나면 선택 액터의 프리미티브를 처리
 		if (Gizmo.IsDragging() && Gizmo.GetSelectedActor())
 		{
-			// 드래그 끝나면 선택 액터의 프리미티브를 더티 큐에 등록
+			// BVH) add to dirty queue
 			MarkActorPrimitivesDirty(Gizmo.GetSelectedActor());
+
+			// Octree) add to dynamic list
+			for (const auto& Comp : Gizmo.GetSelectedActor()->GetOwnedComponents())
+			{
+				if (auto* Prim = Cast<UPrimitiveComponent>(Comp.Get()))
+				{
+					if (Prim->GetPrimitiveType() != EPrimitiveType::BillBoard)
+					{
+						ULevelManager::GetInstance().GetCurrentLevel()->MoveToDynamic(Prim);
+					}
+				}
+			}
 		}
 
 		Gizmo.EndDrag();

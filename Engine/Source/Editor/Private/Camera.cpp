@@ -287,6 +287,22 @@ FRay UCamera::ConvertToWorldRay(float NdcX, float NdcY) const
 	return Ray;
 }
 
+const FFrustum& UCamera::GetViewFrustum() const
+{
+	if (bFrustumDirty)
+	{
+		// Calculate ViewProjection Matrix
+		FMatrix ViewProjMatrix = ViewProjConstants.View * ViewProjConstants.Projection;
+
+		// Extract Frustum Plane
+		CachedFrustum.ConstructFromViewProjectionMatrix(ViewProjMatrix);
+
+		// Update Cache Status
+		bFrustumDirty = false;
+	}
+	return CachedFrustum;
+}
+
 FVector UCamera::CalculatePlaneNormal(const FVector4& Axis)
 {
 	return Forward.Cross(FVector(Axis.X, Axis.Y, Axis.Z));
