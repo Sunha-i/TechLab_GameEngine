@@ -68,18 +68,15 @@ bool UObjectPicker::PickPrimitive(UCamera* InActiveCamera, const FRay& WorldRay,
 		return false;
 	}
 
+	// Transform 계산
 	FMatrix ModelMat = Primitive->GetWorldTransformMatrix();
 	FRay ModelRay = GetModelRay(WorldRay, Primitive);
 
 	float Dist = D3D11_FLOAT32_MAX;
 	const bool bHit = IsRayPrimitiveCollided(InActiveCamera, ModelRay, Primitive, ModelMat, &Dist);
-	if (bHit && OutDistance)
+	if (OutDistance)
 	{
-		*OutDistance = Dist;
-	}
-	else if (OutDistance)
-	{
-		*OutDistance = D3D11_FLOAT32_MAX;
+		*OutDistance = bHit ? Dist : D3D11_FLOAT32_MAX;
 	}
 
 	return bHit;
