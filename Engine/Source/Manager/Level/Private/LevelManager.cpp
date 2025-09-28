@@ -173,6 +173,12 @@ void ULevelManager::SwitchToLevel(ULevel* InNewLevel)
 
 	CurrentLevel = InNewLevel;
 
+	// 새로운 레벨로 전환할 때 Editor의 BVH를 리셋
+	if (Editor)
+	{
+		Editor->ResetBVH();
+	}
+
 	if (CurrentLevel)
 	{
 		CurrentLevel->Init();
