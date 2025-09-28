@@ -49,7 +49,8 @@ struct FHZBConstants
 	FVector2 SourceDimensions;  // Dimensions of the source texture
 	FVector2 TargetDimensions;  // Dimensions of the target mip level
 	uint32 MipLevel;            // Current mip level being generated
-	FVector Padding;            // for 16-byte alignment
+	float MinDepthClamp;        // Minimum depth value to clamp mip0 (prevents near object culling issues)
+	FVector2 Padding;           // for 16-byte alignment
 };
 
 struct FVertex

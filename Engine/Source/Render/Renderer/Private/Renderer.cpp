@@ -1813,6 +1813,7 @@ void URenderer::GenerateHZB() const
 		constants.SourceDimensions = FVector2(static_cast<float>(sourceWidth), static_cast<float>(sourceHeight));
 		constants.TargetDimensions = FVector2(static_cast<float>(targetWidth), static_cast<float>(targetHeight));
 		constants.MipLevel = mipLevel;
+		constants.MinDepthClamp = 0.9f;  // Prevent near object culling issues
 
 		D3D11_MAPPED_SUBRESOURCE mappedResource = {};
 		GetDeviceContext()->Map(HZBConstantBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mappedResource);
@@ -2187,9 +2188,33 @@ bool URenderer::IsOccluded(const FVector& worldMin, const FVector& worldMax, con
 
 bool URenderer::IsOccluded(const FVector& worldMin, const FVector& worldMax, const UCamera* camera, float expansionFactor) const
 {
+	// 카메라와 AABB 사이의 최단 거리 계산 - 물체 크기를 고려한 거리 체크
+	FVector center = (worldMin + worldMax) * 0.5f;
+	FVector cameraPos = camera->GetLocation();
+
+	// Clamp 함수 정의
+	auto clamp = [](float value, float min, float max) -> float {
+		if (value < min) return min;
+		if (value > max) return max;
+		return value;
+	};
+
+	// AABB와 점(카메라) 사이의 최단 거리 계산
+	FVector closestPoint;
+	closestPoint.X = clamp(cameraPos.X, worldMin.X, worldMax.X);
+	closestPoint.Y = clamp(cameraPos.Y, worldMin.Y, worldMax.Y);
+	closestPoint.Z = clamp(cameraPos.Z, worldMin.Z, worldMax.Z);
+
+	float distanceToAABB = (cameraPos - closestPoint).Length();
+
+	// 카메라가 AABB 내부에 있거나 10.0f 거리 이내의 물체는 컬링하지 않음
+	if (distanceToAABB < 10.0f)
+	{
+		return false;
+	}
+
 	// 보수적 컬링을 위해 AABB를 확대 (더 큰 bounding box로 테스트)
 	// 이렇게 하면 더 큰 영역에서 테스트하므로 false negative 감소 (덜 적극적인 컬링)
-	FVector center = (worldMin + worldMax) * 0.5f;
 	FVector size = (worldMax - worldMin) * expansionFactor;  // 지정된 배수로 확대
 	FVector conservativeMin = center - size * 0.5f;
 	FVector conservativeMax = center + size * 0.5f;

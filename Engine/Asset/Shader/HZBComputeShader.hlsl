@@ -14,6 +14,7 @@ cbuffer HZBConstants : register(b0)
     uint2 SourceDimensions;     // Dimensions of the source texture
     uint2 TargetDimensions;     // Dimensions of the target mip level
     uint MipLevel;              // Current mip level being generated
+    float MinDepthClamp;        // Minimum depth value to clamp mip0 (prevents near object culling issues)
 };
 
 // Sample the source texture with bounds checking
@@ -36,8 +37,12 @@ void CSMain(uint3 id : SV_DispatchThreadID)
 
     if (MipLevel == 0)
     {
-        // Level 0: Direct copy from source depth buffer
-		maxDepth = SourceTexture[targetCoord];
+        // Level 0: Copy from source depth buffer with clamping for near objects
+        maxDepth = SourceTexture[targetCoord];
+
+        // Clamp to prevent near object culling issues (when camera is inside objects)
+        maxDepth = max(maxDepth, MinDepthClamp);
+
         OutputTexture[targetCoord] = maxDepth;
     }
     else
