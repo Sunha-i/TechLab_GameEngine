@@ -15,6 +15,7 @@ class UEditor;
 class UFontRenderer;
 class FViewport;
 class UCamera;
+class USimpleCommandBuffer;
 
 /**
  * @brief Rendering Pipeline 전반을 처리하는 클래스
@@ -169,10 +170,15 @@ public:
 
 	void SetIsResizing(bool isResizing) { bIsResizing = isResizing; }
 
+	// CommandBuffer 제어 함수들
+	void EnableCommandBuffer(bool bEnabled) const;
+	bool IsCommandBufferEnabled() const;
+
 private:
 	UPipeline* Pipeline = nullptr;
 	UDeviceResources* DeviceResources = nullptr;
 	UFontRenderer* FontRenderer = nullptr;
+	USimpleCommandBuffer* CommandBuffer = nullptr;
 	TArray<UPrimitiveComponent*> PrimitiveComponents;
 
 	ID3D11DepthStencilState* DefaultDepthStencilState = nullptr;
