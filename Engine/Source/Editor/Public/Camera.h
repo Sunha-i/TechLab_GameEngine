@@ -59,6 +59,8 @@ public:
 	FVector CalculatePlaneNormal(const FVector& Axis);
 	FVector& GetLocation() { return RelativeLocation; }
 	FVector& GetRotation() { return RelativeRotation; }
+	const FVector& GetLocation() const { return RelativeLocation; }
+	const FVector& GetRotation() const { return RelativeRotation; }
 	const FVector& GetForward() const { return Forward; }
 	const FVector& GetUp() const { return Up; }
 	const FVector& GetRight() const { return Right; }

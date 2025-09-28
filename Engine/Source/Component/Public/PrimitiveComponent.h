@@ -37,6 +37,11 @@ public:
 
 	EPrimitiveType GetPrimitiveType() const { return Type; }
 
+	// Occlusion Culling 관리 메서드
+	void UpdateOcclusionState(bool bIsOccludedThisFrame) const;
+	bool ShouldCullForOcclusion() const { return bShouldCullForOcclusion; }
+	int GetConsecutiveOccludedFrames() const { return ConsecutiveOccludedFrames; }
+
 protected:
 	const TArray<FNormalVertex>* Vertices = nullptr;
 	const TArray<uint32>* Indices = nullptr;
@@ -58,4 +63,8 @@ protected:
 	const IBoundingVolume* BoundingBox = nullptr;
 	mutable FAABB CachedWorldAABB;
 	mutable bool bWorldAABBDirty = true;
+
+	// Occlusion Culling 상태 (3프레임 연속 시스템)
+	mutable int ConsecutiveOccludedFrames = 0;  // 연속으로 가려진 프레임 수
+	mutable bool bShouldCullForOcclusion = false;  // 실제 컬링 여부
 };
