@@ -309,6 +309,26 @@ bool ULevel::DestroyActor(AActor* InActor)
 		SelectedActor = nullptr;
 	}
 
+	// Remove Primitive Component
+	for (const auto& Component : InActor->GetOwnedComponents())
+	{
+		if (auto* PrimComp = Cast<UPrimitiveComponent>(Component.Get()))
+		{
+			// 1) Attempt to remove from the static octree
+			StaticOctree.Remove(PrimComp);
+
+			// 2) Remove from dynamic primitives array
+			for (auto It = DynamicPrimitives.begin(); It != DynamicPrimitives.end(); ++It)
+			{
+				if (It->Get() == PrimComp)
+				{
+					DynamicPrimitives.erase(It);
+					break;
+				}
+			}
+		}
+	}
+
 	// Remove
 	delete InActor;
 
