@@ -79,7 +79,7 @@ public:
 	void RenderPrimitiveIndexed(const FEditorPrimitive& InPrimitive, const FRenderState& InRenderState,
 	                            bool bInUseBaseConstantBuffer, uint32 InStride, uint32 InIndexBufferStride);
 
-	void OnResize(uint32 Inwidth = 0, uint32 InHeight = 0) const;
+	void OnResize(uint32 Inwidth = 0, uint32 InHeight = 0);
 
 	// Create function
 	void CreateVertexShaderAndInputLayout(const wstring& InFilePath,
@@ -99,6 +99,7 @@ public:
 
 	// HZB functions
 	void InitializeHZB();
+	void ReleaseHZBResources();
 	void GenerateHZB() const;
 	// HZB 샘플링 함수들 (일반적인 용도)
 	float SampleHZBDepth(uint32 mipLevel, uint32 x, uint32 y) const;

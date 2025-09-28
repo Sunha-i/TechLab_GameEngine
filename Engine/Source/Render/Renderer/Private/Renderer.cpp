@@ -877,7 +877,7 @@ ID3D11Buffer* URenderer::CreateIndexBuffer(const void* InIndices, uint32 InByteW
  * @param InWidth 새로운 창 너비
  * @param InHeight 새로운 창 높이
  */
-void URenderer::OnResize(uint32 InWidth, uint32 InHeight) const
+void URenderer::OnResize(uint32 InWidth, uint32 InHeight)
 {
 	// 필수 리소스가 유효하지 않으면 Early Return
 	if (!DeviceResources || !GetDevice() || !GetDeviceContext() || !GetSwapChain())
@@ -909,6 +909,10 @@ void URenderer::OnResize(uint32 InWidth, uint32 InHeight) const
 	ID3D11RenderTargetView* RenderTargetViews[] = { RenderTargetView };
 	GetDeviceContext()->OMSetRenderTargets(1, RenderTargetViews, DeviceResources->GetDepthStencilView());
 	UStatOverlay::GetInstance().OnResize();
+
+	// HZB 리소스 재초기화 (새로운 화면 크기에 맞춤)
+	ReleaseHZBResources();
+	InitializeHZB();
 }
 
 /**
@@ -1764,6 +1768,53 @@ void URenderer::InitializeHZB()
 		}
 	}
 
+}
+
+/**
+ * @brief HZB 리소스만 해제하는 함수 (컴퓨트 쉐이더는 유지)
+ */
+void URenderer::ReleaseHZBResources()
+{
+	// Release HZB depth copy
+	if (HZBDepthCopyUAV)
+	{
+		HZBDepthCopyUAV->Release();
+		HZBDepthCopyUAV = nullptr;
+	}
+	if (HZBDepthCopySRV)
+	{
+		HZBDepthCopySRV->Release();
+		HZBDepthCopySRV = nullptr;
+	}
+	if (HZBDepthCopy)
+	{
+		HZBDepthCopy->Release();
+		HZBDepthCopy = nullptr;
+	}
+
+	// Release HZB textures and views
+	for (int i = 0; i < 4; ++i)
+	{
+		if (HZBSRVs[i])
+		{
+			HZBSRVs[i]->Release();
+			HZBSRVs[i] = nullptr;
+		}
+		if (HZBUAVs[i])
+		{
+			HZBUAVs[i]->Release();
+			HZBUAVs[i] = nullptr;
+		}
+		if (HZBTextures[i])
+		{
+			HZBTextures[i]->Release();
+			HZBTextures[i] = nullptr;
+		}
+	}
+
+	// HZB 캐시 무효화
+	bHZBCacheValid = false;
+	CachedHZBLevel3.clear();
 }
 
 /**
