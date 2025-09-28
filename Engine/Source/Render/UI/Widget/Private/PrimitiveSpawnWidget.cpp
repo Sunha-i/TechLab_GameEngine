@@ -33,23 +33,23 @@ void UPrimitiveSpawnWidget::RenderWidget()
 
 	// Primitive 타입 선택 DropDown
 	const char* PrimitiveTypes[] = {
-		"Sphere",
-		"Cube",
-		"Triangle",
-		"Square",
+		//"Sphere",
+		//"Cube",
+		//"Triangle",
+		//"Square",
 		"StaticMesh"
 	};
 
-	// None을 고려한 Enum 변환 처리
-	int TypeNumber = static_cast<int>(SelectedPrimitiveType) - 1;
+	// StaticMesh만 선택 가능하도록 고정
+	int TypeNumber = 0; // StaticMesh만 있으므로 항상 0
 
 	ImGui::Text("Primitive Type:");
 	ImGui::SameLine();
 	ImGui::SetNextItemWidth(120);
-	ImGui::Combo("##PrimitiveType", &TypeNumber, PrimitiveTypes, 5);
+	ImGui::Combo("##PrimitiveType", &TypeNumber, PrimitiveTypes, 1);
 
-	// ImGui가 받은 값을 반영
-	SelectedPrimitiveType = static_cast<EPrimitiveType>(TypeNumber + 1);
+	// StaticMesh로 고정 (EPrimitiveType::StaticMesh = 5)
+	SelectedPrimitiveType = EPrimitiveType::StaticMesh;
 
 	// Spawn 버튼과 개수 입력
 	ImGui::Text("Number of Spawn:");
@@ -133,6 +133,9 @@ void UPrimitiveSpawnWidget::SpawnActors() const
 			// 임의의 스케일 (0.5 ~ 2.0 범위)
 			float RandomScale = 0.5f + (static_cast<float>(rand()) / RAND_MAX) * 1.5f;
 			NewActor->SetActorScale3D(FVector(RandomScale, RandomScale, RandomScale));
+
+			// 새로 생성된 액터를 Dynamic 목록에 추가
+			CurrentLevel->AddActorToDynamic(NewActor);
 
 			UE_LOG("ControlPanel: (%.2f, %.2f, %.2f) 지점에 Actor를 배치했습니다", RandomX, RandomY, RandomZ);
 		}

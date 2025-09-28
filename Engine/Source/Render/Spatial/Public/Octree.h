@@ -11,19 +11,7 @@ struct FOctree
 {
 private:
 	struct FOctreeNode;
-	// Position tracking for efficient updates/removals
-	struct FObjectInfo
-	{
-		FOctreeNode* ContainingNode;
-		FAABB LastKnownBounds;
 
-		FObjectInfo() : ContainingNode(nullptr), LastKnownBounds() {}
-		FObjectInfo(FOctreeNode* Node, const FAABB& Bounds)
-			: ContainingNode(Node), LastKnownBounds(Bounds) {
-		}
-	};
-
-	mutable TMap<UPrimitiveComponent*, FObjectInfo> ObjectLocationMap;
 	struct FOctreeNode
 	{
 		FAABB Bounds;
@@ -44,7 +32,6 @@ private:
 
 		void Subdivide();
 		void Insert(UPrimitiveComponent* Object, const FAABB& ObjectBounds, int Depth);
-		FOctreeNode* InsertAndTrack(UPrimitiveComponent* Object, const FAABB& ObjectBounds, int Depth);
 		void Query(const FAABB& QueryBounds, TArray<UPrimitiveComponent*>& Results) const;
 		void QueryFrustum(const FFrustum& Frustum, TArray<UPrimitiveComponent*>& Results) const;
 		void QueryFrustumWithOcclusion(const FFrustum& Frustum, TArray<UPrimitiveComponent*>& Results,
@@ -125,7 +112,7 @@ public:
 	FOctree(const FOctree&) = delete;
 	FOctree& operator=(const FOctree&) = delete;
 	FOctree(FOctree&& Other) noexcept
-		: ObjectLocationMap(std::move(Other.ObjectLocationMap)), Root(Other.Root), WorldBounds(Other.WorldBounds)
+		: Root(Other.Root), WorldBounds(Other.WorldBounds)
 	{
 		Other.Root = nullptr;
 	}
@@ -156,8 +143,6 @@ public:
 		}
 	}
 
-	// LastKnownBounds 접근
-	bool GetLastKnownBounds(UPrimitiveComponent* Object, FAABB& OutBounds) const;
 
 	// Statistics
 	uint32 GetObjectCount() const;
@@ -172,4 +157,5 @@ private:
 	uint32 CountObjects(FOctreeNode* Node) const;
 	uint32 CountNodes(FOctreeNode* Node) const;
 	uint32 GetMaxNodeObjectCount(FOctreeNode* Node) const;
+	bool RemoveFromNodeRecursive(FOctreeNode* Node, UPrimitiveComponent* Object);
 };

@@ -245,44 +245,35 @@ void ULevel::AddLevelPrimitiveComponent(AActor* Actor)
 	}
 }
 
-void ULevel::SetSelectedActor(AActor* InActor)
+void ULevel::AddActorToDynamic(AActor* Actor)
 {
-	// Set Selected Actor
-	if (SelectedActor)
+	if (!Actor) return;
+
+	for (auto& Component : Actor->GetOwnedComponents())
 	{
-		for (auto& Component : SelectedActor->GetOwnedComponents())
+		if (Component->GetComponentType() >= EComponentType::Primitive)
 		{
-			if (Component->GetComponentType() >= EComponentType::Primitive)
-			{
-				TObjectPtr<UPrimitiveComponent> PrimitiveComponent = Cast<UPrimitiveComponent>(Component);
-				if (PrimitiveComponent->IsVisible())
-				{
-					PrimitiveComponent->SetColor({ 0.f, 0.f, 0.f, 0.f });
-				}
-			}
+			UPrimitiveComponent* PrimitiveComponent = Cast<UPrimitiveComponent>(Component);
+			if (!PrimitiveComponent) continue;
+
+			// 빌보드 컴포넌트는 추가하지 않음
+			if (PrimitiveComponent->GetPrimitiveType() == EPrimitiveType::BillBoard)
+				continue;
+
+			// 런타임에 생성된 오브젝트는 DynamicPrimitives에 추가
+			// 나중에 필요시 MoveToDynamic/MoveToStatic으로 이동 가능
+			DynamicPrimitives.push_back(TObjectPtr(PrimitiveComponent));
 		}
 	}
+}
 
+void ULevel::SetSelectedActor(AActor* InActor)
+{
 	if (InActor != SelectedActor)
 	{
 		UUIManager::GetInstance().OnSelectedActorChanged(InActor);
 	}
 	SelectedActor = InActor;
-
-	if (SelectedActor)
-	{
-		for (auto& Component : SelectedActor->GetOwnedComponents())
-		{
-			if (Component->GetComponentType() >= EComponentType::Primitive)
-			{
-				TObjectPtr<UPrimitiveComponent> PrimitiveComponent = Cast<UPrimitiveComponent>(Component);
-				if (PrimitiveComponent->IsVisible())
-				{
-					PrimitiveComponent->SetColor({ 1.f, 0.8f, 0.2f, 0.4f });
-				}
-			}
-		}
-	}
 }
 
 // Level에서 Actor 제거하는 함수
@@ -309,6 +300,33 @@ bool ULevel::DestroyActor(AActor* InActor)
 		SelectedActor = nullptr;
 	}
 
+	// Remove Primitive Component
+	for (const auto& Component : InActor->GetOwnedComponents())
+	{
+		UActorComponent* ActorComponent = Component.Get();
+		const auto& Iterator = std::find(LevelPrimitiveComponents.begin(), LevelPrimitiveComponents.end(), ActorComponent);
+		if(Iterator != LevelPrimitiveComponents.end())
+			LevelPrimitiveComponents.erase(Iterator);
+		if (ActorComponent->GetClass() == UBillBoardComponent::StaticClass())
+		{
+			continue;
+		}
+		else if (UPrimitiveComponent* PrimComp = Cast<UPrimitiveComponent>(ActorComponent))
+		{
+			// 1) Attempt to remove from the static octree
+			StaticOctree.Remove(PrimComp);
+
+			// 2) Remove from dynamic primitives array
+			for (auto It = DynamicPrimitives.begin(); It != DynamicPrimitives.end(); ++It)
+			{
+				if (It->Get() == PrimComp)
+				{
+					DynamicPrimitives.erase(It);
+					break;
+				}
+			}
+		}
+	}
 	// Remove
 	delete InActor;
 

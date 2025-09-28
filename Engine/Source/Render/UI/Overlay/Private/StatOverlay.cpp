@@ -70,6 +70,7 @@ void UStatOverlay::Render()
 	if (IsStatEnabled(EStatType::Memory))	{ RenderMemory(); }
 	if (IsStatEnabled(EStatType::Picking))  { RenderPicking(); }
 	if (IsStatEnabled(EStatType::BVH))      { RenderBVH(); }
+	if (IsStatEnabled(EStatType::Culling))	{ RenderCulling(); }
 
 	D2DRenderTarget->EndDraw();
 }
@@ -198,6 +199,26 @@ void UStatOverlay::RenderText(const FString& Text, float X, float Y, float R, fl
 		&LayoutRect,
 		TextBrush
 	);
+}
+
+void UStatOverlay::RenderCulling()
+{
+	const TArray<EStatType> StatTargets = {EStatType::FPS, EStatType::Memory, EStatType::Picking, EStatType::BVH};
+	float OffsetY = 0;
+	for (const EStatType& StatTarget : StatTargets)
+	{
+		OffsetY += (IsStatEnabled(StatTarget));
+	}
+
+	const TStatId StatId = GetCullingStatId();
+
+	const double LastMs = FThreadStats::GetLastMilliseconds(StatId);
+	const double TotalMs = FThreadStats::GetTotalMilliseconds(StatId); // 추가한 API
+	const uint32 Count = FThreadStats::GetCount(StatId);
+
+	std::stringstream result;
+	result << "Culling : " << LastMs << " / " << TotalMs/Count << "ms";
+	RenderText(result.str(), OverlayX, OverlayY + OffsetY, 1.0f, 1.0f, 1.0f);
 }
 
 std::wstring UStatOverlay::ToWString(const FString& InStr)

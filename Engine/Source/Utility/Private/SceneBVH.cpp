@@ -32,8 +32,19 @@ void FSceneBVH::Build(const TArray<UPrimitiveComponent*>& InPrimitives)
 	Clear();
 	if (InPrimitives.empty()) return;
 
-	Primitives.assign(InPrimitives.begin(), InPrimitives.end());
+	// null 프리미티브 필터링
+	Primitives.clear();
+	Primitives.reserve(InPrimitives.size());
+	for (auto* Prim : InPrimitives)
+	{
+		if (Prim != nullptr)
+		{
+			Primitives.push_back(Prim);
+		}
+	}
+
 	const size_t NumPrimitives = Primitives.size();
+	if (NumPrimitives == 0) return;
 
 	// 인덱스/바운드/리프 매핑 준비
 	Indices.resize(NumPrimitives);
@@ -48,7 +59,16 @@ void FSceneBVH::Build(const TArray<UPrimitiveComponent*>& InPrimitives)
 		PrimIndexMap[Primitives[I]] = static_cast<int64>(I);
 
 		FVector MinW{}, MaxW{};
-		Primitives[I]->GetWorldAABB(MinW, MaxW);
+		try
+		{
+			Primitives[I]->GetWorldAABB(MinW, MaxW);
+		}
+		catch (...)
+		{
+			// 기본값으로 설정
+			MinW = FVector::ZeroVector();
+			MaxW = FVector::ZeroVector();
+		}
 		PrimBounds[I] = FAABB(MinW, MaxW);
 	}
 
@@ -445,8 +465,21 @@ void FSceneBVH::Refit()
 
 	for (size_t I = 0; I < Primitives.size(); ++I)
 	{
+		if (!Primitives[I])
+		{
+			continue;
+		}
 		FVector MinW{}, MaxW{};
-		Primitives[I]->GetWorldAABB(MinW, MaxW);
+		try
+		{
+			Primitives[I]->GetWorldAABB(MinW, MaxW);
+		}
+		catch (...)
+		{
+			// 기본값으로 설정
+			MinW = FVector::ZeroVector();
+			MaxW = FVector::ZeroVector();
+		}
 		PrimBounds[I] = FAABB(MinW, MaxW);
 	}
 	RefitNode(0);
@@ -478,8 +511,18 @@ void FSceneBVH::RefitDirty(const TArray<int64>& DirtyPrimIndices)
 	for (int64 PrimIdx : DirtyPrimIndices)
 	{
 		if (PrimIdx < 0 || PrimIdx >= static_cast<int64>(Primitives.size())) continue;
+		if (!Primitives[PrimIdx]) continue;
 		FVector MinW{}, MaxW{};
-		Primitives[PrimIdx]->GetWorldAABB(MinW, MaxW);
+		try
+		{
+			Primitives[PrimIdx]->GetWorldAABB(MinW, MaxW);
+		}
+		catch (...)
+		{
+			// 기본값으로 설정
+			MinW = FVector::ZeroVector();
+			MaxW = FVector::ZeroVector();
+		}
 		PrimBounds[PrimIdx] = FAABB(MinW, MaxW);
 	}
 
