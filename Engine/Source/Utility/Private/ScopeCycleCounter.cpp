@@ -64,18 +64,25 @@ TStatId GetPickingStatId()
 	return TStatId(&GStat_Picking_Tag, FName("Picking"));
 }
 
-char GStat_PreciseTest_Tag = 0;
+char GStat_PickPrimitive_Tag = 0;
 
-TStatId GetPreciseTestStatId()
+TStatId GetPickPrimitiveStatId()
 {
-	return TStatId(&GStat_PreciseTest_Tag, FName("PreciseTest"));
+	return TStatId(&GStat_PickPrimitive_Tag, FName("PickPrimitive"));
 }
 
-char GStat_RayAABB_Tag = 0;
+char GStat_SceneBVHTraverse_Tag = 0;
 
-TStatId GetRayAABBStatId()
+TStatId GetSceneBVHTraverseStatId()
 {
-	return TStatId(&GStat_RayAABB_Tag, FName("RayAABB"));
+	return TStatId(&GStat_SceneBVHTraverse_Tag, FName("SceneBVHTraverse"));
+}
+
+char GStat_StaticMeshBVHTraverse_Tag = 0;
+
+TStatId GetStaticMeshBVHTraverseStatId()
+{
+	return TStatId(&GStat_StaticMeshBVHTraverse_Tag, FName("StaticMeshBVHTraverse"));
 }
 
 /*---------------------------------*/

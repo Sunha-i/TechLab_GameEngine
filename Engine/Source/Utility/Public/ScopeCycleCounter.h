@@ -30,10 +30,12 @@ struct TStatId
 
 extern char GStat_Picking_Tag;
 TStatId GetPickingStatId();
-extern char GStat_PreciseTest_Tag;
-TStatId GetPreciseTestStatId();
-extern char GStat_RayAABB_Tag;
-TStatId GetRayAABBStatId();
+extern char GStat_PickPrimitive_Tag;
+TStatId GetPickPrimitiveStatId();
+extern char GStat_SceneBVHTraverse_Tag;
+TStatId GetSceneBVHTraverseStatId();
+extern char GStat_StaticMeshBVHTraverse_Tag;
+TStatId GetStaticMeshBVHTraverseStatId();
 
 /*---------------------------------*/
 

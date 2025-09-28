@@ -158,24 +158,32 @@ void UStatOverlay::RenderPicking()
 
 void UStatOverlay::RenderBVH()
 {
-	const TStatId StatId = GetPreciseTestStatId();
+	const TStatId PickPrimitiveStatId = GetPickPrimitiveStatId();
 
-	const uint32 PreciseCount = FThreadStats::GetCount(StatId);
-	const double PreciseAvgMs = FThreadStats::GetAverageMilliseconds(StatId);
+	const uint32 PickPrimitiveCount = FThreadStats::GetCount(PickPrimitiveStatId);
+	const double PickPrimitiveAvgMs = FThreadStats::GetAverageMilliseconds(PickPrimitiveStatId);
 
-	const TStatId RayAABBStatId = GetRayAABBStatId();
+	const TStatId SceneBVHTraverseStatId = GetSceneBVHTraverseStatId();
 
-	const uint32 AABBCount = FThreadStats::GetCount(RayAABBStatId);
-	const double AABBAvgMs = FThreadStats::GetAverageMilliseconds(RayAABBStatId);
+	const double SceneBVHTraverseStatIdLastMs = FThreadStats::GetLastMilliseconds(SceneBVHTraverseStatId);
+	const double SceneBVHTraverseStatIdAvgMs = FThreadStats::GetAverageMilliseconds(SceneBVHTraverseStatId);
+
+	const TStatId StaticMeshBVHTraverseStatId = GetStaticMeshBVHTraverseStatId();
+
+	const uint32 StaticMeshBVHTraverseStatIdCount = FThreadStats::GetCount(StaticMeshBVHTraverseStatId);
+	const double StaticMeshBVHTraverseStatIdAvgMs = FThreadStats::GetAverageMilliseconds(StaticMeshBVHTraverseStatId);
 
 	float OffsetY = 0.0f;
-	if (IsStatEnabled(EStatType::FPS))    OffsetY += 20.0f;
+	if (IsStatEnabled(EStatType::FPS)) OffsetY += 20.0f;
 	if (IsStatEnabled(EStatType::Memory)) OffsetY += 20.0f;
 	if (IsStatEnabled(EStatType::Picking)) OffsetY += 20.0f;
 
-	char buf[128];
-	sprintf_s(buf, sizeof(buf), "BVH Traversal: AABB Tests %u (%.3f ms avg), Precise Tests %u (%.3f ms avg)",
-		AABBCount, AABBAvgMs, PreciseCount, PreciseAvgMs);
+	char buf[256];
+	sprintf_s(buf, sizeof(buf),
+		"Scene BVH Traverse %.3f ms (avg %.3f ms), Pick Primitive Count %u (%.3f ms avg), Static Mesh BVH Traverse (avg %.3f ms)",
+		SceneBVHTraverseStatIdLastMs, SceneBVHTraverseStatIdAvgMs,
+		PickPrimitiveCount, PickPrimitiveAvgMs,
+		StaticMeshBVHTraverseStatIdAvgMs);
 	RenderText(buf, OverlayX, OverlayY + OffsetY, 0.5f, 0.75f, 1.0f);
 }
 

@@ -3,6 +3,7 @@
 #include "Global/Types.h"
 #include "Physics/Public/AABB.h"
 #include "Component/Public/PrimitiveComponent.h"
+#include "Utility/Public/ScopeCycleCounter.h"
 
 class FSceneBVH
 {
@@ -37,6 +38,8 @@ public:
 		UPrimitiveComponent*& OutHit,
 		TVisitor&& PreciseTest) const
 	{
+		FScopeCycleCounter Counter(GetSceneBVHTraverseStatId());
+
 		OutHit = nullptr;
 		if (Nodes.empty()) return false;
 
