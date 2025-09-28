@@ -115,6 +115,7 @@ public:
 	bool ProjectAABBToScreen(const FVector& worldMin, const FVector& worldMax, const UCamera* camera,
 		float& outScreenX, float& outScreenY, float& outWidth, float& outHeight, float& outMinDepth) const;
 	bool IsOccluded(const FVector& worldMin, const FVector& worldMax, const UCamera* camera) const;
+	bool IsOccluded(const FVector& worldMin, const FVector& worldMax, const UCamera* camera, float expansionFactor) const;
 
 	// 성능 통계 및 디버깅
 	struct FOcclusionCullingStats

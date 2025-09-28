@@ -378,10 +378,65 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 	// Frustum Culling Test
     FFrustum ViewFrustum = InCurrentCamera->GetViewFrustum();
 
-	// Retrieve visible primitives from the static Octree
-    TArray<UPrimitiveComponent*> VisiblePrimitives = CurrentLevel->GetStaticOctree().QueryFrustum(ViewFrustum);
+	// 옥클루전 콜백 구조체 준비
+	struct OcclusionContext
+	{
+		const URenderer* Renderer;
+		const UCamera* Camera;
+		bool bHZBValid;
+	};
 
-	// Iterate over all primitives in the dynamic array
+	OcclusionContext Context = { this, InCurrentCamera, bHZBCacheValid && !CachedHZBLevel3.empty() };
+
+	// 옥클루전 콜백 함수 (노드 AABB용 - 보수적 처리)
+	auto IsOccludedCallback = [](const FAABB& bounds, const void* context) -> bool
+	{
+		const OcclusionContext* ctx = static_cast<const OcclusionContext*>(context);
+		if (!ctx->bHZBValid) return false;
+
+
+		return ctx->Renderer->IsOccluded(bounds.Min, bounds.Max, ctx->Camera, 2.5f);  // 노드도 3배 확장 (보수적)
+	};
+
+	// 렌더링 통계를 위한 카운터
+	uint32 renderedPrimitiveCount = 0;
+
+	// Get view mode from editor
+    const EViewModeIndex ViewMode = ULevelManager::GetInstance().GetEditor()->GetViewMode();
+
+	// 렌더링 콜백 함수
+	auto RenderCallback = [&renderedPrimitiveCount, ViewMode, this](UPrimitiveComponent* primitive, const void* context) -> void
+	{
+		if (!primitive || !primitive->IsVisible()) return;
+
+		// 카운트 증가
+		renderedPrimitiveCount++;
+
+		// 실제 렌더링 로직
+		FRenderState RenderState = primitive->GetRenderState();
+		if (ViewMode == EViewModeIndex::VMI_Wireframe)
+		{
+			RenderState.CullMode = ECullMode::None;
+			RenderState.FillMode = EFillMode::WireFrame;
+		}
+
+		ID3D11RasterizerState* LoadedRasterizerState = GetRasterizerState(RenderState);
+
+		switch (primitive->GetPrimitiveType())
+		{
+		case EPrimitiveType::StaticMesh:
+			RenderStaticMesh(Cast<UStaticMeshComponent>(primitive), LoadedRasterizerState);
+			break;
+		default:
+			RenderPrimitiveDefault(primitive, LoadedRasterizerState);
+			break;
+		}
+	};
+
+	// 옥트리에서 람다 기반 렌더링 수행 (Static Primitives)
+	CurrentLevel->GetStaticOctree().QueryFrustumWithRenderCallback(ViewFrustum, IsOccludedCallback, &Context, RenderCallback, nullptr);
+
+	// Dynamic Primitives 처리
 	const auto& DynamicPrimitives = CurrentLevel->GetDynamicPrimitives();
 	for (UPrimitiveComponent* DynPrim : DynamicPrimitives)
 	{
@@ -391,57 +446,36 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 			DynPrim->GetWorldAABB(WorldMin, WorldMax);
 			if (ViewFrustum.IsBoxInFrustum(FAABB(WorldMin, WorldMax)))
 			{
-				VisiblePrimitives.push_back(DynPrim);
+				RenderCallback(DynPrim, nullptr);
 			}
 		}
 	}
 
-	// Frustum Culling 통계
-	OcclusionStats.FrustumCulledPrimitives = OcclusionStats.TotalPrimitives - VisiblePrimitives.size();
+	// 임시로 빈 배열을 만들어 기존 로직과 호환성 유지
+	TArray<UPrimitiveComponent*> VisiblePrimitives; // 빈 배열
+
+	// 람다 기반 렌더링 통계
+	OcclusionStats.FrustumCulledPrimitives = OcclusionStats.TotalPrimitives - renderedPrimitiveCount;
 
 	// 카메라 움직임 감지 제거 - 대신 더 보수적인 컬링 사용
 
 	// Occlusion Culling Test (Frustum Culling 후에 적용)
 	// 안전성을 위해 캐시가 유효할 때만 수행
-	TArray<UPrimitiveComponent*> OcclusionCulledPrimitives;
 	uint32 occludedCount = 0;
 
 	// Occlusion Culling 성능 측정 시작
 	auto occlusionStart = std::chrono::high_resolution_clock::now();
 
-	// 캐시가 유효한 경우에만 Occlusion Culling 수행 (카메라 움직임과 무관하게)
+	// 람다 기반 렌더링 - 이미 렌더링이 완료됨
 	if (bHZBCacheValid && !CachedHZBLevel3.empty())
 	{
-		for (UPrimitiveComponent* Primitive : VisiblePrimitives)
-		{
-			if (Primitive && Primitive->IsVisible())
-			{
-				FVector WorldMin, WorldMax;
-				Primitive->GetWorldAABB(WorldMin, WorldMax);
-
-				// 현재 프레임에서의 Occlusion 테스트
-				bool bIsOccludedThisFrame = IsOccluded(WorldMin, WorldMax, InCurrentCamera);
-
-				// 객체의 occlusion 상태 업데이트 (3프레임 연속 시스템)
-				Primitive->UpdateOcclusionState(bIsOccludedThisFrame);
-
-				// 3프레임 이상 연속으로 가려진 경우에만 실제 컬링
-				if (!Primitive->ShouldCullForOcclusion())
-				{
-					OcclusionCulledPrimitives.push_back(Primitive);
-				}
-				else
-				{
-					occludedCount++;
-				}
-			}
-		}
+		// 렌더링된 객체 수 기반으로 통계 계산
+		occludedCount = OcclusionStats.TotalPrimitives - renderedPrimitiveCount;
 	}
 	else
 	{
-		// 캐시가 유효하지 않으면 모든 객체를 렌더링 (안전)
-		OcclusionCulledPrimitives = VisiblePrimitives;
-		UE_LOG("Occlusion Culling: HZB 캐시가 유효하지 않아 모든 객체 렌더링");
+		// 캐시가 유효하지 않으면 컬링 없이 모든 객체 렌더링
+		occludedCount = 0;
 	}
 
 	// Occlusion Culling 성능 측정 종료
@@ -451,7 +485,7 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 
 	// 통계 업데이트
 	OcclusionStats.OcclusionCulledPrimitives = occludedCount;
-	OcclusionStats.RenderedPrimitives = OcclusionCulledPrimitives.size();
+	OcclusionStats.RenderedPrimitives = renderedPrimitiveCount;
 
     // 60프레임마다 상세한 Culling 결과 출력
     static int renderFrameCount = 0;
@@ -466,22 +500,21 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
         float totalCullingRate = (OcclusionStats.TotalPrimitives > 0) ?
             (float)(OcclusionStats.FrustumCulledPrimitives + OcclusionStats.OcclusionCulledPrimitives) / OcclusionStats.TotalPrimitives * 100.0f : 0.0f;
 
-        UE_LOG("=== Culling Statistics (Frame %d) ===", renderFrameCount);
+        UE_LOG("=== Hierarchical Culling Statistics (Frame %d) ===", renderFrameCount);
         UE_LOG("Total Primitives: %u", OcclusionStats.TotalPrimitives);
-        UE_LOG("Frustum Culled: %u (%.1f%%)", OcclusionStats.FrustumCulledPrimitives, frustumCullingRate);
-        UE_LOG("Occlusion Culled: %u (%.1f%%)", OcclusionStats.OcclusionCulledPrimitives, occlusionCullingRate);
-        UE_LOG("Final Rendered: %u (%.1f%% reduction)", OcclusionStats.RenderedPrimitives, totalCullingRate);
-        UE_LOG("Occlusion Test Time: %.2fms", OcclusionStats.OcclusionCullingTimeMs);
-        UE_LOG("=======================================");
+        UE_LOG("After Frustum + Node Occlusion: %u", OcclusionStats.RenderedPrimitives);
+        UE_LOG("Total Culled: %u (%.1f%% reduction)",
+            OcclusionStats.TotalPrimitives - OcclusionStats.RenderedPrimitives,
+            totalCullingRate);
+        UE_LOG("Culling Time: %.2fms", OcclusionStats.OcclusionCullingTimeMs);
+        UE_LOG("==============================================");
     }
 
-	// 최종 렌더링할 프리미티브 목록 업데이트
-	VisiblePrimitives = std::move(OcclusionCulledPrimitives);
+	// 람다 기반 렌더링에서는 이미 렌더링이 완료됨
+	// VisiblePrimitives 업데이트는 더 이상 필요하지 않음
 
-	// Get view mode from editor
-    const EViewModeIndex ViewMode = ULevelManager::GetInstance().GetEditor()->GetViewMode();
-
-	// Render Primitive
+	// 람다 기반 렌더링이 이미 수행됨 - 기존 루프는 더 이상 필요하지 않음
+	/*
 	for (auto& PrimitiveComponent : VisiblePrimitives)
     {
         if (!PrimitiveComponent || !PrimitiveComponent->IsVisible()) continue;
@@ -504,6 +537,7 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
                 break;
         }
     }
+	*/
 }
 
 /**
@@ -2148,14 +2182,20 @@ bool URenderer::ProjectAABBToScreen(const FVector& worldMin, const FVector& worl
  */
 bool URenderer::IsOccluded(const FVector& worldMin, const FVector& worldMax, const UCamera* camera) const
 {
+	return IsOccluded(worldMin, worldMax, camera, 3.0f);  // 기본 3배 확장
+}
+
+bool URenderer::IsOccluded(const FVector& worldMin, const FVector& worldMax, const UCamera* camera, float expansionFactor) const
+{
 	// 보수적 컬링을 위해 AABB를 확대 (더 큰 bounding box로 테스트)
 	// 이렇게 하면 더 큰 영역에서 테스트하므로 false negative 감소 (덜 적극적인 컬링)
 	FVector center = (worldMin + worldMax) * 0.5f;
-	FVector size = (worldMax - worldMin) * 3.0;  // 2배 확대 (보수적)
+	FVector size = (worldMax - worldMin) * expansionFactor;  // 지정된 배수로 확대
 	FVector conservativeMin = center - size * 0.5f;
 	FVector conservativeMax = center + size * 0.5f;
 
 	float screenX, screenY, width, height, minDepth;
+
 
 	// 확대된 AABB를 스크린 공간으로 투영
 	if (!ProjectAABBToScreen(conservativeMin, conservativeMax, camera, screenX, screenY, width, height, minDepth))
