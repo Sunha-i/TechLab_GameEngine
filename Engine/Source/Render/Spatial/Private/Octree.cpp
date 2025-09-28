@@ -87,60 +87,6 @@ void FOctree::FOctreeNode::Insert(UPrimitiveComponent* Object, const FAABB& Obje
 	}
 }
 
-FOctree::FOctreeNode* FOctree::FOctreeNode::InsertAndTrack(UPrimitiveComponent* Object, const FAABB& ObjectBounds, int Depth)
-{
-	/**
-	 * @brief 오브젝트를 삽입하고 최종 저장 노드를 반환합니다 (위치 추적용)
-	 */
-
-	 // 최대 깊이 체크
-	if (Depth >= MAX_DEPTH)
-	{
-		Objects.push_back(Object);
-		return this;
-	}
-
-	// 리프 노드이고 용량에 여유가 있으면 여기에 저장
-	if (bIsLeaf && Objects.size() < MAX_OBJECTS_PER_NODE)
-	{
-		Objects.push_back(Object);
-		return this;
-	}
-
-	// 분할 필요 → 자식 생성 후 재배치
-	if (bIsLeaf)
-	{
-		Subdivide();
-
-		// 기존 오브젝트들을 자식에게 재배치
-		for (UPrimitiveComponent* ExistingObject : Objects)
-		{
-			FVector Min, Max;
-			ExistingObject->GetWorldAABB(Min, Max);
-			FAABB ExistingBounds(Min, Max);
-
-			int BestChild = GetBestChildIndex(ExistingBounds);
-			if (BestChild >= 0)
-			{
-				Children[BestChild]->InsertAndTrack(ExistingObject, ExistingBounds, Depth + 1);
-			}
-		}
-		Objects.clear();
-	}
-
-	// 새 오브젝트를 적절한 자식에게 삽입
-	int BestChild = GetBestChildIndex(ObjectBounds);
-	if (BestChild >= 0)
-	{
-		return Children[BestChild]->InsertAndTrack(Object, ObjectBounds, Depth + 1);
-	}
-	else
-	{
-		// 여러 자식에 걸칩 - 여기에 저장
-		Objects.push_back(Object);
-		return this;
-	}
-}
 
 void FOctree::FOctreeNode::Query(const FAABB& QueryBounds, TArray<UPrimitiveComponent*>& Results) const
 {
@@ -214,6 +160,61 @@ void FOctree::FOctreeNode::QueryFrustum(const FFrustum& Frustum, TArray<UPrimiti
 		}
 	}
 }
+
+void FOctree::FOctreeNode::QueryFrustumWithOcclusion(const FFrustum& Frustum, TArray<UPrimitiveComponent*>& Results,
+	bool (*IsOccludedFunc)(const FAABB&, const void*), const void* OcclusionContext) const
+{
+	/**
+	 * @brief Frustum과 교집합하고 옥클루전되지 않은 모든 오브젝트를 찾습니다
+	 * 노드 레벨에서 옥클루전 컬링을 수행합니다
+	 */
+
+	 // 1. 이 노드가 Frustum과 교집합하는지 확인
+	if (!Frustum.IsBoxInFrustum(Bounds))
+		return;  // 이 노드와 모든 자식 스킵
+
+	// 2. 계층적 노드 옥클루전 - n 프레임 연속 시스템
+	if (IsOccludedFunc)
+	{
+		bool bIsNodeOccluded = IsOccludedFunc(Bounds, OcclusionContext);
+
+		// 노드 옥클루전 상태 업데이트
+		UpdateNodeOcclusionState(bIsNodeOccluded);
+
+		// n 프레임 이상 연속으로 가려진 경우에만 실제 컬링
+		if (ShouldCullNodeForOcclusion())
+		{
+			// 노드 레벨 컬링: 이 노드와 모든 자식, 객체들을 스킵
+			return;
+		}
+	}
+
+	// 3. 노드가 가려지지 않았으므로 이 노드의 모든 객체들을 추가
+	for (UPrimitiveComponent* Object : Objects)
+	{
+		FVector Min, Max;
+		Object->GetWorldAABB(Min, Max);
+		FAABB ObjectBounds(Min, Max);
+
+		if (Frustum.IsBoxInFrustum(ObjectBounds))
+		{
+			Results.push_back(Object);
+		}
+	}
+
+	// 5. 자식들도 재귀적으로 쿼리
+	if (!bIsLeaf)
+	{
+		for (FOctreeNode* Child : Children)
+		{
+			if (Child)
+			{
+				Child->QueryFrustumWithOcclusion(Frustum, Results, IsOccludedFunc, OcclusionContext);
+			}
+		}
+	}
+}
+
 
 void FOctree::FOctreeNode::Clear()
 {
@@ -336,7 +337,6 @@ void FOctree::Clear()
 {
 	delete Root;
 	Root = nullptr;
-	ObjectLocationMap.clear();
 }
 
 bool FOctree::Insert(UPrimitiveComponent* Object)
@@ -354,12 +354,8 @@ bool FOctree::Insert(UPrimitiveComponent* Object, const FAABB& ObjectBounds)
 {
 	if (Root && IsValidObject(Object, ObjectBounds))
 	{
-		FOctreeNode* InsertedNode = Root->InsertAndTrack(Object, ObjectBounds, 0);
-		if (InsertedNode)
-		{
-			ObjectLocationMap[Object] = FObjectInfo(InsertedNode, ObjectBounds);
-			return true;
-		}
+		Root->Insert(Object, ObjectBounds, 0);
+		return true;
 	}
 	return false;
 }
@@ -368,17 +364,12 @@ void FOctree::Remove(UPrimitiveComponent* Object)
 {
 	if (!Object) return;
 
-	auto it = ObjectLocationMap.find(Object);
-	if (it != ObjectLocationMap.end())
+	uint32 ObjectUUID = Object->GetUUID();
+	// Object not found in location map - perform exhaustive search
+	// This handles cases where ObjectLocationMap is out of sync
+	if (Root)
 	{
-		FOctreeNode* Node = it->second.ContainingNode;
-		if (Node)
-		{
-			// Direct removal from known node
-			auto& Objects = Node->Objects;
-			Objects.erase(std::remove(Objects.begin(), Objects.end(), Object), Objects.end());
-		}
-		ObjectLocationMap.erase(it);
+		RemoveFromNodeRecursive(Root, Object);
 	}
 }
 
@@ -386,38 +377,9 @@ bool FOctree::Update(UPrimitiveComponent* Object)
 {
 	if (!Object) return false;
 
-	auto it = ObjectLocationMap.find(Object);
-	if (it == ObjectLocationMap.end())
-	{
-		// Object not in octree, insert it
-		Insert(Object);
-		return true;
-	}
-
-	// Get current bounds
-	FVector Min, Max;
-	Object->GetWorldAABB(Min, Max);
-	FAABB CurrentBounds(Min, Max);
-
-	// Check if bounds changed significantly
-	const FAABB& LastBounds = it->second.LastKnownBounds;
-	if (LastBounds.Min == CurrentBounds.Min && LastBounds.Max == CurrentBounds.Max)
-	{
-		return false; // No change needed
-	}
-
-	// Check if object still fits in current node
-	FOctreeNode* CurrentNode = it->second.ContainingNode;
-	if (CurrentNode && CurrentNode->Bounds.Contains(CurrentBounds))
-	{
-		// Update bounds in place
-		it->second.LastKnownBounds = CurrentBounds;
-		return true;
-	}
-
-	// Need to relocate - remove and reinsert
+	// Simple approach: remove and reinsert
 	Remove(Object);
-	Insert(Object, CurrentBounds);
+	Insert(Object);
 	return true;
 }
 
@@ -439,6 +401,36 @@ TArray<UPrimitiveComponent*> FOctree::QueryFrustum(const FFrustum& Frustum) cons
 		Root->QueryFrustum(Frustum, Results);
 	}
 	return Results;
+}
+
+
+TArray<UPrimitiveComponent*> FOctree::QueryFrustumWithOcclusion(const FFrustum& Frustum,
+	bool (*IsOccludedFunc)(const FAABB&, const void*), const void* OcclusionContext) const
+{
+	TArray<UPrimitiveComponent*> Results;
+	if (Root)
+	{
+		Root->QueryFrustumWithOcclusion(Frustum, Results, IsOccludedFunc, OcclusionContext);
+	}
+	return Results;
+}
+
+
+void FOctree::FOctreeNode::UpdateNodeOcclusionState(bool bIsOccludedThisFrame) const
+{
+	if (bIsOccludedThisFrame)
+	{
+		ConsecutiveOccludedFrames++;
+		if (ConsecutiveOccludedFrames >= NODE_OCCLUSION_FRAME_THRESHOLD)
+		{
+			bShouldCullForOcclusion = true;
+		}
+	}
+	else
+	{
+		ConsecutiveOccludedFrames = 0;
+		bShouldCullForOcclusion = false;
+	}
 }
 
 uint32 FOctree::GetObjectCount() const
@@ -507,4 +499,32 @@ uint32 FOctree::GetMaxNodeObjectCount(FOctreeNode* Node) const
 	}
 
 	return MaxCount;
+}
+
+bool FOctree::RemoveFromNodeRecursive(FOctreeNode* Node, UPrimitiveComponent* Object)
+{
+	if (!Node || !Object) return false;
+
+	// Check if object is in this node's Objects array
+	auto& Objects = Node->Objects;
+	auto FoundIt = std::find(Objects.begin(), Objects.end(), Object);
+	if (FoundIt != Objects.end())
+	{
+		Objects.erase(FoundIt);
+		return true; // Found and removed
+	}
+
+	// Search in children if this is not a leaf node
+	if (!Node->bIsLeaf)
+	{
+		for (FOctreeNode* Child : Node->Children)
+		{
+			if (Child && RemoveFromNodeRecursive(Child, Object))
+			{
+				return true; // Found and removed in child
+			}
+		}
+	}
+
+	return false; // Not found in this subtree
 }

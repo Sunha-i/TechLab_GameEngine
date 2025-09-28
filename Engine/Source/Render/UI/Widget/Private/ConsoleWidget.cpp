@@ -498,6 +498,11 @@ void UConsoleWidget::HandleStatCommand(const FString& StatCommand)
 		StatOverlay.ShowBVH(true);
 		AddLog(ELogType::Success, "BVH overlay enabled");
 	}
+	else if (StatCommand == "culling")
+	{
+		StatOverlay.ShowCulling(true);
+		AddLog(ELogType::Success, "Culling overlay enabled");
+	}
 	else if (StatCommand == "none")
 	{
 		StatOverlay.ShowAll(false);

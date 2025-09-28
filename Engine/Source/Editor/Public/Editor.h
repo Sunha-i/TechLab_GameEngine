@@ -43,6 +43,8 @@ public:
 
 	void SetSingleViewportLayout(int InActiveIndex);
 	void RestoreMultiViewportLayout();
+	// 새로운 레벨로 전환할 때 BVH 리셋
+	void ResetBVH();
 
 private:
 	void InitializeLayout();

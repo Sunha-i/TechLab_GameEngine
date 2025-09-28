@@ -800,3 +800,12 @@ FVector UEditor::GetGizmoDragScale(UCamera* InActiveCamera, FRay& WorldRay)
 	}
 	return Gizmo.GetActorScale();
 }
+
+void UEditor::ResetBVH()
+{
+	SceneBVH.Clear();
+	SceneBVHLastCount = 0;
+	SceneBVHRefitTick = 0;
+	bPickingWarmed = false;
+	PendingDirtyPrims.clear();
+}
