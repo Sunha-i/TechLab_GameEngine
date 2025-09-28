@@ -1,4 +1,7 @@
 #pragma once
+#include <immintrin.h>  // SSE/AVX 지원
+#include <xmmintrin.h>  // SSE
+#include <emmintrin.h>  // SSE2
 
 struct FArchive; // @note: 직렬화 지원용 헤더
 struct FMatrix;
@@ -64,22 +67,44 @@ struct FVector
 	bool operator==(const FVector& InOther) const;
 
 	/**
-	 * @brief 벡터의 길이 연산 함수
-	 * @return 벡터의 길이
+	 * @brief 백터의 길이 연산 함수 (SIMD 최적화)
+	 * @return 백터의 길이
 	 */
-	float Length() const { return sqrtf(X * X + Y * Y + Z * Z); }
+	float Length() const 
+	{
+		// SIMD를 사용한 최적화
+		__m128 vec = _mm_set_ps(0.0f, Z, Y, X);
+		__m128 squared = _mm_mul_ps(vec, vec);
+		__m128 sum = _mm_hadd_ps(squared, squared);
+		sum = _mm_hadd_ps(sum, sum);
+		return _mm_cvtss_f32(_mm_sqrt_ss(sum));
+	}
 
 	/**
-	 * @brief 자신의 벡터의 각 성분을 제곱하여 더한 값을 반환하는 함수 (루트 사용 X)
+	 * @brief 자신의 백터의 각 성분을 제곱하여 더한 값을 반환하는 함수 (SIMD 최적화)
 	 */
-	float LengthSquared() const { return (X * X) + (Y * Y) + (Z * Z); }
+	float LengthSquared() const 
+	{
+		// SIMD를 사용한 최적화
+		__m128 vec = _mm_set_ps(0.0f, Z, Y, X);
+		__m128 squared = _mm_mul_ps(vec, vec);
+		__m128 sum = _mm_hadd_ps(squared, squared);
+		sum = _mm_hadd_ps(sum, sum);
+		return _mm_cvtss_f32(sum);
+	}
 
 	/**
-	 * @brief 두 벡터를 내적하여 결과의 스칼라 값을 반환하는 함수
+	 * @brief 두 백터를 내적하여 결과의 스칼라 값을 반환하는 함수 (SIMD 최적화)
 	 */
 	float Dot(const FVector& InOtherVector) const
 	{
-		return (X * InOtherVector.X) + (Y * InOtherVector.Y) + (Z * InOtherVector.Z);
+		// SIMD를 사용한 최적화
+		__m128 vec1 = _mm_set_ps(0.0f, Z, Y, X);
+		__m128 vec2 = _mm_set_ps(0.0f, InOtherVector.Z, InOtherVector.Y, InOtherVector.X);
+		__m128 mul = _mm_mul_ps(vec1, vec2);
+		__m128 sum = _mm_hadd_ps(mul, mul);
+		sum = _mm_hadd_ps(sum, sum);
+		return _mm_cvtss_f32(sum);
 	}
 
 	/**
@@ -95,16 +120,30 @@ struct FVector
 	}
 
 	/**
-	 * @brief 단위 벡터로 변경하는 함수
+	 * @brief 단위 백터로 변경하는 함수 (SIMD 최적화)
 	 */
 	void Normalize()
 	{
-		float Length = sqrt(LengthSquared());
-		if (Length > 0.00000001f)
+		// SIMD를 사용한 최적화
+		__m128 vec = _mm_set_ps(0.0f, Z, Y, X);
+		__m128 squared = _mm_mul_ps(vec, vec);
+		__m128 sum = _mm_hadd_ps(squared, squared);
+		sum = _mm_hadd_ps(sum, sum);
+		
+		// 길이가 0에 가까우면 정규화 방지
+		float lengthSq = _mm_cvtss_f32(sum);
+		if (lengthSq > 0.00000001f)
 		{
-			X /= Length;
-			Y /= Length;
-			Z /= Length;
+			__m128 invLength = _mm_rsqrt_ss(sum);
+			invLength = _mm_shuffle_ps(invLength, invLength, _MM_SHUFFLE(0, 0, 0, 0));
+			vec = _mm_mul_ps(vec, invLength);
+			
+			// 결과를 다시 할당
+			float result[4];
+			_mm_store_ps(result, vec);
+			X = result[0];
+			Y = result[1];
+			Z = result[2];
 		}
 	}
 

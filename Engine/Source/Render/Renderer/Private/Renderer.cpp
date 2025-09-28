@@ -2048,11 +2048,27 @@ float URenderer::SampleHZBRect(float screenX, float screenY, float width, float 
 	mipWidth = std::min(mipWidth, CachedHZBWidth - mipX);
 	mipHeight = std::min(mipHeight, CachedHZBHeight - mipY);
 
-	// 캐시된 데이터에서 직접 최대값 찾기 (CPU에서 빠른 처리)
+	// SIMD로 최적화된 최대값 찾기 (4개씩 동시 처리)
 	float maxDepth = 0.0f;
+	__m128 maxVec = _mm_setzero_ps();
+	
 	for (uint32 y = mipY; y < mipY + mipHeight; ++y)
 	{
-		for (uint32 x = mipX; x < mipX + mipWidth; ++x)
+		uint32 x = mipX;
+		// 4개씩 배치로 처리
+		for (; x + 3 < mipX + mipWidth; x += 4)
+		{
+			uint32 index = y * CachedHZBWidth + x;
+			if (index + 3 < CachedHZBLevel3.size())
+			{
+				// 4개 값을 동시에 로드
+				__m128 depthVec = _mm_loadu_ps(&CachedHZBLevel3[index]);
+				maxVec = _mm_max_ps(maxVec, depthVec);
+			}
+		}
+		
+		// 나머지 처리
+		for (; x < mipX + mipWidth; ++x)
 		{
 			uint32 index = y * CachedHZBWidth + x;
 			if (index < CachedHZBLevel3.size())
@@ -2060,6 +2076,14 @@ float URenderer::SampleHZBRect(float screenX, float screenY, float width, float 
 				maxDepth = std::max(maxDepth, CachedHZBLevel3[index]);
 			}
 		}
+	}
+	
+	// SIMD 결과에서 최대값 추출
+	float simdResults[4];
+	_mm_storeu_ps(simdResults, maxVec);
+	for (int i = 0; i < 4; ++i)
+	{
+		maxDepth = std::max(maxDepth, simdResults[i]);
 	}
 
 	return maxDepth;

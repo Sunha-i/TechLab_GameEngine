@@ -1,5 +1,8 @@
 #include "pch.h"
 #include "Render/Spatial/Public/Frustum.h"
+#include <immintrin.h>  // SSE/AVX 지원
+#include <xmmintrin.h>  // SSE
+#include <emmintrin.h>  // SSE2
 
 void FFrustum::ConstructFromViewProjectionMatrix(const FMatrix& ViewProjMatrix)
 {
@@ -50,20 +53,39 @@ void FFrustum::ConstructFromViewProjectionMatrix(const FMatrix& ViewProjMatrix)
 	Planes[Far].Normalize();
 }
 
-/* AABB test against frustum */
+/* AABB test against frustum (SIMD 최적화) */
 bool FFrustum::IsBoxInFrustum(const FAABB& Box) const
 {
+	// SIMD로 한번에 여러 평면 테스트 최적화
+	__m128 boxMin = _mm_set_ps(0.0f, Box.Min.Z, Box.Min.Y, Box.Min.X);
+	__m128 boxMax = _mm_set_ps(0.0f, Box.Max.Z, Box.Max.Y, Box.Max.X);
+	__m128 epsilon = _mm_set1_ps(-FRUSTUM_EPSILON);
+	
 	for (int i = 0; i < PlaneCount; ++i)
 	{
 		const FPlane& Plane = Planes[i];
-
-		// pick most "positive" corner relative to plane normal
-		FVector ClosestPoint;
-		ClosestPoint.X = (Plane.Normal.X > 0.0f) ? Box.Max.X : Box.Min.X;
-		ClosestPoint.Y = (Plane.Normal.Y > 0.0f) ? Box.Max.Y : Box.Min.Y;
-		ClosestPoint.Z = (Plane.Normal.Z > 0.0f) ? Box.Max.Z : Box.Min.Z;
-
-		if (Plane.GetDistanceToPoint(ClosestPoint) < -FRUSTUM_EPSILON)
+		
+		// 평면 노멀 벡터
+		__m128 normal = _mm_set_ps(0.0f, Plane.Normal.Z, Plane.Normal.Y, Plane.Normal.X);
+		__m128 distance = _mm_set1_ps(Plane.Distance);
+		
+		// 평면 노멀이 양수인지 확인하여 가장 가까운 점 선택
+		__m128 zero = _mm_setzero_ps();
+		__m128 normalPositive = _mm_cmpgt_ps(normal, zero);
+		
+		// 조건에 따라 boxMin 또는 boxMax 선택
+		__m128 closestPoint = _mm_blendv_ps(boxMin, boxMax, normalPositive);
+		
+		// 내적 계산
+		__m128 dot = _mm_mul_ps(normal, closestPoint);
+		__m128 sum = _mm_hadd_ps(dot, dot);
+		sum = _mm_hadd_ps(sum, sum);
+		
+		// 평면과의 거리 계산
+		__m128 planeDistance = _mm_add_ss(sum, distance);
+		
+		// 컬링 테스트
+		if (_mm_comilt_ss(planeDistance, epsilon))
 			return false;	// culled
 	}
 	return true;
