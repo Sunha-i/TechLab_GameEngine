@@ -245,6 +245,30 @@ void ULevel::AddLevelPrimitiveComponent(AActor* Actor)
 	}
 }
 
+void ULevel::AddActorToOctree(AActor* Actor)
+{
+	if (!Actor) return;
+
+	for (auto& Component : Actor->GetOwnedComponents())
+	{
+		if (Component->GetComponentType() >= EComponentType::Primitive)
+		{
+			UPrimitiveComponent* PrimitiveComponent = Cast<UPrimitiveComponent>(Component);
+			if (!PrimitiveComponent) continue;
+
+			// 빌보드 컴포넌트는 Octree에 삽입하지 않음
+			if (PrimitiveComponent->GetPrimitiveType() == EPrimitiveType::BillBoard)
+				continue;
+
+			FVector Min, Max;
+			PrimitiveComponent->GetWorldAABB(Min, Max);
+			FAABB WorldBounds(Min, Max);
+
+			StaticOctree.Insert(PrimitiveComponent, WorldBounds);
+		}
+	}
+}
+
 void ULevel::SetSelectedActor(AActor* InActor)
 {
 	// Set Selected Actor

@@ -57,6 +57,7 @@ public:
 	}
 
 	void AddLevelPrimitiveComponent(AActor* Actor);
+	void AddActorToOctree(AActor* Actor);
 
 	AActor* SpawnActorToLevel(UClass* InActorClass, const FName& InName = FName::GetNone());
 
