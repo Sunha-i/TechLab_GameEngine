@@ -57,11 +57,13 @@ public:
 	void CreateDepthStencilState();
 	void CreateDefaultShader();
 	void CreateTextureShader();
+	void CreateComputeShader();
 	void CreateConstantBuffer();
 
 	// Release
 	void ReleaseConstantBuffer();
 	void ReleaseDefaultShader();
+	void ReleaseComputeShader();
 	void ReleaseDepthStencilState();
 	void ReleaseRasterizerState();
 
@@ -87,6 +89,23 @@ public:
 	ID3D11Buffer* CreateVertexBuffer(FVector* InVertices, uint32 InByteWidth, bool bCpuAccess) const;
 	ID3D11Buffer* CreateIndexBuffer(const void* InIndices, uint32 InByteWidth) const;
 	void CreatePixelShader(const wstring& InFilePath, ID3D11PixelShader** InPixelShader) const;
+	void CreateComputeShaderFromFile(const wstring& InFilePath, ID3D11ComputeShader** OutComputeShader) const;
+
+	// Compute Shader functions
+	void DispatchComputeShader(ID3D11ComputeShader* InComputeShader, uint32 ThreadGroupsX, uint32 ThreadGroupsY, uint32 ThreadGroupsZ) const;
+	ID3D11Buffer* CreateStructuredBuffer(uint32 InElementSize, uint32 InElementCount, const void* InInitialData = nullptr) const;
+	ID3D11ShaderResourceView* CreateStructuredBufferSRV(ID3D11Buffer* InBuffer, uint32 InElementCount) const;
+	ID3D11UnorderedAccessView* CreateStructuredBufferUAV(ID3D11Buffer* InBuffer, uint32 InElementCount) const;
+
+	// HZB functions
+	void InitializeHZB();
+	void GenerateHZB() const;
+	// HZB 샘플링 함수들 (일반적인 용도)
+	float SampleHZBDepth(uint32 mipLevel, uint32 x, uint32 y) const;
+	float SampleHZBRegionMaxDepth(uint32 mipLevel, uint32 startX, uint32 startY, uint32 width, uint32 height) const;
+
+	// Test functions
+	void TestComputeShaderExecution() const;
 
 	bool UpdateVertexBuffer(ID3D11Buffer* InVertexBuffer, const TArray<FVector>& InVertices) const;
 	void UpdateConstant(const UPrimitiveComponent* InPrimitive) const;
@@ -137,7 +156,24 @@ private:
 	ID3D11VertexShader* TextureVertexShader = nullptr;
 	ID3D11PixelShader* TexturePixelShader = nullptr;
 	ID3D11InputLayout* TextureInputLayout = nullptr;
-	
+
+	// Compute Shader resources
+	ID3D11ComputeShader* TestComputeShader = nullptr;
+	ID3D11Buffer* ComputeConstantBuffer = nullptr;
+
+	// HZB resources
+	ID3D11ComputeShader* HZBComputeShader = nullptr;
+	ID3D11ComputeShader* DepthCopyComputeShader = nullptr;
+	ID3D11Buffer* HZBConstantBuffer = nullptr;
+	ID3D11Texture2D* HZBTextures[4] = { nullptr }; // Mip levels 0-3
+	ID3D11UnorderedAccessView* HZBUAVs[4] = { nullptr }; // UAVs for each mip level
+	ID3D11ShaderResourceView* HZBSRVs[4] = { nullptr }; // SRVs for each mip level
+
+	// Depth buffer copy for HZB generation (to avoid read/write conflicts)
+	ID3D11Texture2D* HZBDepthCopy = nullptr;
+	ID3D11ShaderResourceView* HZBDepthCopySRV = nullptr;
+	ID3D11UnorderedAccessView* HZBDepthCopyUAV = nullptr;
+
 	uint32 Stride = 0;
 
 	FViewport* ViewportClient = nullptr;

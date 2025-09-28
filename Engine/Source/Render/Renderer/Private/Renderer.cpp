@@ -36,7 +36,9 @@ void URenderer::Init(HWND InWindowHandle)
 	CreateDepthStencilState();
 	CreateDefaultShader();
 	CreateTextureShader();
+	CreateComputeShader();
 	CreateConstantBuffer();
+	InitializeHZB();
 
 	// FontRenderer 초기화
 	FontRenderer = new UFontRenderer();
@@ -47,12 +49,16 @@ void URenderer::Init(HWND InWindowHandle)
 	}
 
 	ViewportClient->InitializeLayout(DeviceResources->GetViewportInfo());
+
+	// Compute Shader 테스트 실행 (한번만)
+	TestComputeShaderExecution();
 }
 
 void URenderer::Release()
 {
 	ReleaseConstantBuffer();
 	ReleaseDefaultShader();
+	ReleaseComputeShader();
 	ReleaseDepthStencilState();
 	ReleaseRasterizerState();
 
@@ -237,6 +243,27 @@ void URenderer::ReleaseDepthStencilState()
 // Renderer.cpp
 void URenderer::Update()
 {
+	// 60프레임마다 HZB 유지 상태 체크
+	static int frameCount = 0;
+	frameCount++;
+
+	if (frameCount % 60 == 0)
+	{
+		// 렌더 시작 전 HZB 상태 체크 (이전 프레임 데이터)
+		const D3D11_VIEWPORT& viewport = DeviceResources->GetViewportInfo();
+		uint32 centerX = static_cast<uint32>(viewport.Width) / 2;
+		uint32 centerY = static_cast<uint32>(viewport.Height) / 2;
+
+		float level0Depth = SampleHZBDepth(0, centerX, centerY);
+		float level1Depth = SampleHZBDepth(1, centerX / 2, centerY / 2);
+		float level2Depth = SampleHZBDepth(2, centerX / 4, centerY / 4);
+		float level3Depth = SampleHZBDepth(3, centerX / 8, centerY / 8);
+
+		UE_LOG("=== HZB 체크 (프레임 %d, 렌더 시작 전) ===", frameCount);
+		UE_LOG("화면 중앙 (%d,%d) - L0:%.3f L1:%.3f L2:%.3f L3:%.3f",
+			centerX, centerY, level0Depth, level1Depth, level2Depth, level3Depth);
+	}
+
 	RenderBegin();
 
 	// FViewportClient로부터 모든 뷰포트를 가져옵니다.
@@ -263,6 +290,27 @@ void URenderer::Update()
 
 		// 5. 에디터를 렌더링합니다.
 		ULevelManager::GetInstance().GetEditor()->RenderEditor(CurrentCamera);
+	}
+
+	// HZB 생성 (매 프레임 깊이 버퍼 완료 후)
+	GenerateHZB();
+
+	// GenerateHZB 직후 HZB 상태 체크 (60프레임마다)
+	if (frameCount % 60 == 0)
+	{
+		const D3D11_VIEWPORT& viewport = DeviceResources->GetViewportInfo();
+		uint32 centerX = static_cast<uint32>(viewport.Width) / 2;
+		uint32 centerY = static_cast<uint32>(viewport.Height) / 2;
+
+		float level0Depth = SampleHZBDepth(0, centerX, centerY);
+		float level1Depth = SampleHZBDepth(1, centerX / 2, centerY / 2);
+		float level2Depth = SampleHZBDepth(2, centerX / 4, centerY / 4);
+		float level3Depth = SampleHZBDepth(3, centerX / 8, centerY / 8);
+
+		UE_LOG("=== HZB 체크 (프레임 %d, GenerateHZB 직후) ===", frameCount);
+		UE_LOG("화면 중앙 (%d,%d) - L0:%.3f L1:%.3f L2:%.3f L3:%.3f",
+			centerX, centerY, level0Depth, level1Depth, level2Depth, level3Depth);
+		UE_LOG("==========================================");
 	}
 
 	// 최상위 에디터/GUI는 프레임에 1회만
@@ -320,7 +368,14 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 		}
 	}
 
-    UE_LOG("Renderer: Frustum Culling - %zu개 메인 오브젝트 렌더링", VisiblePrimitives.size());
+    // 60프레임마다 Frustum Culling 결과 출력
+    static int renderFrameCount = 0;
+    renderFrameCount++;
+
+    if (renderFrameCount % 60 == 0)
+    {
+        UE_LOG("Renderer: Frustum Culling - %zu개 메인 오브젝트 렌더링", VisiblePrimitives.size());
+    }
 
 	// Get view mode from editor
     const EViewModeIndex ViewMode = ULevelManager::GetInstance().GetEditor()->GetViewMode();
@@ -1086,4 +1141,733 @@ D3D11_FILL_MODE URenderer::ToD3D11(EFillMode InFill)
 	default:
 		return D3D11_FILL_SOLID;
 	}
+}
+
+/**
+ * @brief Compute Shader 생성 함수
+ */
+void URenderer::CreateComputeShader()
+{
+	// Test compute shader 컴파일
+	CreateComputeShaderFromFile(L"Asset/Shader/TestComputeShader.hlsl", &TestComputeShader);
+
+	// HZB compute shader 컴파일
+	CreateComputeShaderFromFile(L"Asset/Shader/HZBComputeShader.hlsl", &HZBComputeShader);
+
+	if (HZBComputeShader)
+	{
+	}
+	else
+	{
+		UE_LOG("HZB Compute Shader 컴파일 실패!");
+	}
+
+	// Depth copy compute shader 컴파일
+	CreateComputeShaderFromFile(L"Asset/Shader/DepthCopyComputeShader.hlsl", &DepthCopyComputeShader);
+
+	if (DepthCopyComputeShader)
+	{
+		UE_LOG("Depth Copy Compute Shader 컴파일 성공");
+	}
+	else
+	{
+		UE_LOG("Depth Copy Compute Shader 컴파일 실패!");
+	}
+
+	// Compute constant buffer 생성
+	D3D11_BUFFER_DESC BufferDescription = {};
+	BufferDescription.Usage = D3D11_USAGE_DYNAMIC;
+	BufferDescription.ByteWidth = sizeof(FComputeConstants);
+	BufferDescription.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+	BufferDescription.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+
+	GetDevice()->CreateBuffer(&BufferDescription, nullptr, &ComputeConstantBuffer);
+
+	// HZB constant buffer 생성
+	D3D11_BUFFER_DESC HZBBufferDescription = {};
+	HZBBufferDescription.Usage = D3D11_USAGE_DYNAMIC;
+	HZBBufferDescription.ByteWidth = sizeof(FHZBConstants);
+	HZBBufferDescription.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+	HZBBufferDescription.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+
+	GetDevice()->CreateBuffer(&HZBBufferDescription, nullptr, &HZBConstantBuffer);
+}
+
+/**
+ * @brief Compute Shader 해제 함수
+ */
+void URenderer::ReleaseComputeShader()
+{
+	if (TestComputeShader)
+	{
+		TestComputeShader->Release();
+		TestComputeShader = nullptr;
+	}
+
+	if (HZBComputeShader)
+	{
+		HZBComputeShader->Release();
+		HZBComputeShader = nullptr;
+	}
+
+	if (DepthCopyComputeShader)
+	{
+		DepthCopyComputeShader->Release();
+		DepthCopyComputeShader = nullptr;
+	}
+
+	if (ComputeConstantBuffer)
+	{
+		ComputeConstantBuffer->Release();
+		ComputeConstantBuffer = nullptr;
+	}
+
+	if (HZBConstantBuffer)
+	{
+		HZBConstantBuffer->Release();
+		HZBConstantBuffer = nullptr;
+	}
+
+	// Release HZB depth copy
+	if (HZBDepthCopyUAV)
+	{
+		HZBDepthCopyUAV->Release();
+		HZBDepthCopyUAV = nullptr;
+	}
+	if (HZBDepthCopySRV)
+	{
+		HZBDepthCopySRV->Release();
+		HZBDepthCopySRV = nullptr;
+	}
+	if (HZBDepthCopy)
+	{
+		HZBDepthCopy->Release();
+		HZBDepthCopy = nullptr;
+	}
+
+	// Release HZB textures and views
+	for (int i = 0; i < 4; ++i)
+	{
+		if (HZBSRVs[i])
+		{
+			HZBSRVs[i]->Release();
+			HZBSRVs[i] = nullptr;
+		}
+		if (HZBUAVs[i])
+		{
+			HZBUAVs[i]->Release();
+			HZBUAVs[i] = nullptr;
+		}
+		if (HZBTextures[i])
+		{
+			HZBTextures[i]->Release();
+			HZBTextures[i] = nullptr;
+		}
+	}
+}
+
+/**
+ * @brief 파일에서 Compute Shader를 로드하고 컴파일하는 함수
+ */
+void URenderer::CreateComputeShaderFromFile(const wstring& InFilePath, ID3D11ComputeShader** OutComputeShader) const
+{
+	ID3DBlob* ComputeShaderBlob = nullptr;
+	ID3DBlob* ErrorBlob = nullptr;
+
+	HRESULT hr = D3DCompileFromFile(InFilePath.c_str(), nullptr, nullptr, "CSMain", "cs_5_0", 0, 0, &ComputeShaderBlob, &ErrorBlob);
+
+	if (FAILED(hr))
+	{
+		if (ErrorBlob)
+		{
+			UE_LOG("Compute Shader 컴파일 에러: %s", (char*)ErrorBlob->GetBufferPointer());
+			ErrorBlob->Release();
+		}
+		return;
+	}
+
+	hr = GetDevice()->CreateComputeShader(ComputeShaderBlob->GetBufferPointer(), ComputeShaderBlob->GetBufferSize(), nullptr, OutComputeShader);
+
+	if (FAILED(hr))
+	{
+		UE_LOG("Compute Shader 생성 실패");
+	}
+
+	ComputeShaderBlob->Release();
+	if (ErrorBlob) ErrorBlob->Release();
+}
+
+/**
+ * @brief Compute Shader 디스패치 함수
+ */
+void URenderer::DispatchComputeShader(ID3D11ComputeShader* InComputeShader, uint32 ThreadGroupsX, uint32 ThreadGroupsY, uint32 ThreadGroupsZ) const
+{
+	if (!InComputeShader) return;
+
+	GetDeviceContext()->CSSetShader(InComputeShader, nullptr, 0);
+	GetDeviceContext()->Dispatch(ThreadGroupsX, ThreadGroupsY, ThreadGroupsZ);
+
+	// Clear compute shader after dispatch
+	GetDeviceContext()->CSSetShader(nullptr, nullptr, 0);
+}
+
+/**
+ * @brief Structured Buffer 생성 함수
+ */
+ID3D11Buffer* URenderer::CreateStructuredBuffer(uint32 InElementSize, uint32 InElementCount, const void* InInitialData) const
+{
+	D3D11_BUFFER_DESC BufferDesc = {};
+	BufferDesc.ByteWidth = InElementSize * InElementCount;
+	BufferDesc.Usage = D3D11_USAGE_DEFAULT;
+	BufferDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+	BufferDesc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+	BufferDesc.StructureByteStride = InElementSize;
+
+	D3D11_SUBRESOURCE_DATA InitData = {};
+	InitData.pSysMem = InInitialData;
+
+	ID3D11Buffer* Buffer = nullptr;
+	HRESULT hr = GetDevice()->CreateBuffer(&BufferDesc, InInitialData ? &InitData : nullptr, &Buffer);
+
+	if (FAILED(hr))
+	{
+		UE_LOG("Structured Buffer 생성 실패");
+		return nullptr;
+	}
+
+	return Buffer;
+}
+
+/**
+ * @brief Structured Buffer SRV 생성 함수
+ */
+ID3D11ShaderResourceView* URenderer::CreateStructuredBufferSRV(ID3D11Buffer* InBuffer, uint32 InElementCount) const
+{
+	if (!InBuffer) return nullptr;
+
+	D3D11_SHADER_RESOURCE_VIEW_DESC SRVDesc = {};
+	SRVDesc.Format = DXGI_FORMAT_UNKNOWN;
+	SRVDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+	SRVDesc.Buffer.ElementWidth = InElementCount;
+
+	ID3D11ShaderResourceView* SRV = nullptr;
+	HRESULT hr = GetDevice()->CreateShaderResourceView(InBuffer, &SRVDesc, &SRV);
+
+	if (FAILED(hr))
+	{
+		UE_LOG("Structured Buffer SRV 생성 실패");
+		return nullptr;
+	}
+
+	return SRV;
+}
+
+/**
+ * @brief Structured Buffer UAV 생성 함수
+ */
+ID3D11UnorderedAccessView* URenderer::CreateStructuredBufferUAV(ID3D11Buffer* InBuffer, uint32 InElementCount) const
+{
+	if (!InBuffer) return nullptr;
+
+	D3D11_UNORDERED_ACCESS_VIEW_DESC UAVDesc = {};
+	UAVDesc.Format = DXGI_FORMAT_UNKNOWN;
+	UAVDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+	UAVDesc.Buffer.NumElements = InElementCount;
+
+	ID3D11UnorderedAccessView* UAV = nullptr;
+	HRESULT hr = GetDevice()->CreateUnorderedAccessView(InBuffer, &UAVDesc, &UAV);
+
+	if (FAILED(hr))
+	{
+		UE_LOG("Structured Buffer UAV 생성 실패");
+		return nullptr;
+	}
+
+	return UAV;
+}
+
+/**
+ * @brief Compute Shader 테스트 실행 함수
+ */
+void URenderer::TestComputeShaderExecution() const
+{
+	if (!TestComputeShader)
+	{
+		UE_LOG("TestComputeShader가 초기화되지 않았습니다."); //
+		return;
+	}
+
+	// 1. 테스트 데이터 생성
+	const uint32 ElementCount = 1024;
+	TArray<FVector4> TestData(ElementCount);
+
+	// 초기 데이터 설정
+	for (uint32 i = 0; i < ElementCount; ++i)
+	{
+		TestData[i] = FVector4(
+			static_cast<float>(i),
+			static_cast<float>(i) * 2.0f,
+			static_cast<float>(i) * 3.0f,
+			1.0f
+		);
+	}
+
+	// 2. Structured Buffer 생성
+	ID3D11Buffer* TestBuffer = CreateStructuredBuffer(sizeof(FVector4), ElementCount, TestData.data());
+	if (!TestBuffer)
+	{
+		UE_LOG("TestBuffer 생성 실패");
+		return;
+	}
+
+	// 3. UAV 생성
+	ID3D11UnorderedAccessView* TestUAV = CreateStructuredBufferUAV(TestBuffer, ElementCount);
+	if (!TestUAV)
+	{
+		UE_LOG("TestUAV 생성 실패");
+		TestBuffer->Release();
+		return;
+	}
+
+	// 4. Constant Buffer 업데이트
+	FComputeConstants Constants = {};
+	Constants.NumElements = ElementCount;
+	Constants.Multiplier = 2.5f;
+
+	D3D11_MAPPED_SUBRESOURCE MappedResource = {};
+	GetDeviceContext()->Map(ComputeConstantBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &MappedResource);
+	memcpy(MappedResource.pData, &Constants, sizeof(FComputeConstants));
+	GetDeviceContext()->Unmap(ComputeConstantBuffer, 0);
+
+	// 5. Compute Shader 바인딩
+	GetDeviceContext()->CSSetConstantBuffers(0, 1, &ComputeConstantBuffer);
+	GetDeviceContext()->CSSetUnorderedAccessViews(0, 1, &TestUAV, nullptr);
+
+	// 6. Dispatch - 64 threads per group이므로 (ElementCount + 63) / 64 그룹 필요
+	uint32 ThreadGroups = (ElementCount + 63) / 64;
+	DispatchComputeShader(TestComputeShader, ThreadGroups, 1, 1);
+
+	// 7. UAV 언바인딩
+	ID3D11UnorderedAccessView* NullUAV = nullptr;
+	GetDeviceContext()->CSSetUnorderedAccessViews(0, 1, &NullUAV, nullptr);
+
+	// 8. 결과 읽기를 위한 스테이징 버퍼 생성
+	D3D11_BUFFER_DESC StagingDesc = {};
+	StagingDesc.ByteWidth = sizeof(FVector4) * ElementCount;
+	StagingDesc.Usage = D3D11_USAGE_STAGING;
+	StagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+
+	ID3D11Buffer* StagingBuffer = nullptr;
+	GetDevice()->CreateBuffer(&StagingDesc, nullptr, &StagingBuffer);
+
+	if (StagingBuffer)
+	{
+		// 9. GPU에서 CPU로 데이터 복사
+		GetDeviceContext()->CopyResource(StagingBuffer, TestBuffer);
+
+		// 10. 결과 확인 (처음 10개 원소만)
+		D3D11_MAPPED_SUBRESOURCE MappedResult = {};
+		if (SUCCEEDED(GetDeviceContext()->Map(StagingBuffer, 0, D3D11_MAP_READ, 0, &MappedResult)))
+		{
+			FVector4* ResultData = static_cast<FVector4*>(MappedResult.pData);
+
+			UE_LOG("=== Compute Shader 테스트 결과 ===");
+			for (uint32 i = 0; i < 10 && i < ElementCount; ++i)
+			{
+				UE_LOG("Element[%u]: (%.2f, %.2f, %.2f, %.2f)",
+					i, ResultData[i].X, ResultData[i].Y, ResultData[i].Z, ResultData[i].W);
+			}
+			UE_LOG("=== 테스트 완료 ===");
+
+			GetDeviceContext()->Unmap(StagingBuffer, 0);
+		}
+
+		StagingBuffer->Release();
+	}
+
+	// 11. 리소스 정리
+	TestUAV->Release();
+	TestBuffer->Release();
+}
+
+/**
+ * @brief HZB 텍스처와 리소스 초기화 함수
+ */
+void URenderer::InitializeHZB()
+{
+	if (!GetDevice() || !DeviceResources)
+	{
+		UE_LOG("HZB 초기화 실패: Device 또는 DeviceResources가 null입니다.");
+		return;
+	}
+
+	// 뷰포트 크기 가져오기
+	const D3D11_VIEWPORT& ViewportInfo = DeviceResources->GetViewportInfo();
+	uint32 width = static_cast<uint32>(ViewportInfo.Width);
+	uint32 height = static_cast<uint32>(ViewportInfo.Height);
+
+	// 깊이 버퍼 복사본 생성 (읽기/쓰기 충돌 방지용)
+	D3D11_TEXTURE2D_DESC depthCopyDesc = {};
+	depthCopyDesc.Width = width;
+	depthCopyDesc.Height = height;
+	depthCopyDesc.MipLevels = 1;
+	depthCopyDesc.ArraySize = 1;
+	depthCopyDesc.Format = DXGI_FORMAT_R32_FLOAT; // 단순한 float 포맷 사용
+	depthCopyDesc.SampleDesc.Count = 1;
+	depthCopyDesc.SampleDesc.Quality = 0;
+	depthCopyDesc.Usage = D3D11_USAGE_DEFAULT;
+	depthCopyDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+	depthCopyDesc.CPUAccessFlags = 0;
+	depthCopyDesc.MiscFlags = 0;
+
+	HRESULT hr = GetDevice()->CreateTexture2D(&depthCopyDesc, nullptr, &HZBDepthCopy);
+	if (FAILED(hr))
+	{
+		UE_LOG("HZB 깊이 버퍼 복사본 생성 실패");
+		return;
+	}
+
+	// 깊이 버퍼 복사본 SRV 생성
+	D3D11_SHADER_RESOURCE_VIEW_DESC depthCopySRVDesc = {};
+	depthCopySRVDesc.Format = DXGI_FORMAT_R32_FLOAT;
+	depthCopySRVDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+	depthCopySRVDesc.Texture2D.MostDetailedMip = 0;
+	depthCopySRVDesc.Texture2D.MipLevels = 1;
+
+	hr = GetDevice()->CreateShaderResourceView(HZBDepthCopy, &depthCopySRVDesc, &HZBDepthCopySRV);
+	if (FAILED(hr))
+	{
+		UE_LOG("HZB 깊이 버퍼 복사본 SRV 생성 실패");
+	}
+
+	// 깊이 버퍼 복사본 UAV 생성
+	D3D11_UNORDERED_ACCESS_VIEW_DESC depthCopyUAVDesc = {};
+	depthCopyUAVDesc.Format = DXGI_FORMAT_R32_FLOAT;
+	depthCopyUAVDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
+	depthCopyUAVDesc.Texture2D.MipSlice = 0;
+
+	hr = GetDevice()->CreateUnorderedAccessView(HZBDepthCopy, &depthCopyUAVDesc, &HZBDepthCopyUAV);
+	if (FAILED(hr))
+	{
+		UE_LOG("HZB 깊이 버퍼 복사본 UAV 생성 실패");
+	}
+
+	// HZB 텍스처 생성 (4개 mip level)
+	for (int mipLevel = 0; mipLevel < 4; ++mipLevel)
+	{
+		uint32 mipWidth = width >> mipLevel;
+		uint32 mipHeight = height >> mipLevel;
+
+		// 최소 크기 1x1 보장
+		mipWidth = mipWidth > 0 ? mipWidth : 1;
+		mipHeight = mipHeight > 0 ? mipHeight : 1;
+
+		// 텍스처 설명
+		D3D11_TEXTURE2D_DESC textureDesc = {};
+		textureDesc.Width = mipWidth;
+		textureDesc.Height = mipHeight;
+		textureDesc.MipLevels = 1;
+		textureDesc.ArraySize = 1;
+		textureDesc.Format = DXGI_FORMAT_R32_FLOAT; // Single channel float for depth
+		textureDesc.SampleDesc.Count = 1;
+		textureDesc.SampleDesc.Quality = 0;
+		textureDesc.Usage = D3D11_USAGE_DEFAULT;
+		textureDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+		textureDesc.CPUAccessFlags = 0;
+		textureDesc.MiscFlags = 0;
+
+		HRESULT hr = GetDevice()->CreateTexture2D(&textureDesc, nullptr, &HZBTextures[mipLevel]);
+		if (FAILED(hr))
+		{
+			UE_LOG("HZB 텍스처 %d 생성 실패", mipLevel);
+			continue;
+		}
+
+		// UAV 생성
+		D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
+		uavDesc.Format = DXGI_FORMAT_R32_FLOAT;
+		uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
+		uavDesc.Texture2D.MipSlice = 0;
+
+		hr = GetDevice()->CreateUnorderedAccessView(HZBTextures[mipLevel], &uavDesc, &HZBUAVs[mipLevel]);
+		if (FAILED(hr))
+		{
+			UE_LOG("HZB UAV %d 생성 실패", mipLevel);
+		}
+
+		// SRV 생성
+		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
+		srvDesc.Format = DXGI_FORMAT_R32_FLOAT;
+		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+		srvDesc.Texture2D.MostDetailedMip = 0;
+		srvDesc.Texture2D.MipLevels = 1;
+
+		hr = GetDevice()->CreateShaderResourceView(HZBTextures[mipLevel], &srvDesc, &HZBSRVs[mipLevel]);
+		if (FAILED(hr))
+		{
+			UE_LOG("HZB SRV %d 생성 실패", mipLevel);
+		}
+	}
+
+}
+
+/**
+ * @brief 깊이 버퍼에서 HZB 생성하는 함수
+ */
+void URenderer::GenerateHZB() const
+{
+	if (!HZBComputeShader || !DepthCopyComputeShader || !DeviceResources)
+	{
+		UE_LOG("HZB 생성 실패: 리소스가 준비되지 않았습니다.");
+		return;
+	}
+
+	// 깊이 버퍼 SRV 가져오기
+	ID3D11ShaderResourceView* depthSRV = DeviceResources->GetDepthStencilSRV();
+	if (!depthSRV)
+	{
+		UE_LOG("HZB 생성 실패: 깊이 버퍼 SRV를 가져올 수 없습니다.");
+		return;
+	}
+
+
+	// 1단계: 깊이 버퍼를 복사본으로 복사 (읽기/쓰기 충돌 방지)
+	// 깊이 스텐실 뷰 언바인딩
+	ID3D11RenderTargetView* rtv = DeviceResources->GetRenderTargetView();
+	GetDeviceContext()->OMSetRenderTargets(1, &rtv, nullptr);
+
+	// 뷰포트 크기 가져오기
+	const D3D11_VIEWPORT& ViewportInfo = DeviceResources->GetViewportInfo();
+	uint32 fullWidth = static_cast<uint32>(ViewportInfo.Width);
+	uint32 fullHeight = static_cast<uint32>(ViewportInfo.Height);
+
+	// 깊이 버퍼 복사 실행
+	GetDeviceContext()->CSSetShaderResources(0, 1, &depthSRV);
+	GetDeviceContext()->CSSetUnorderedAccessViews(0, 1, &HZBDepthCopyUAV, nullptr);
+
+	uint32 copyThreadGroupsX = (fullWidth + 7) / 8;
+	uint32 copyThreadGroupsY = (fullHeight + 7) / 8;
+	DispatchComputeShader(DepthCopyComputeShader, copyThreadGroupsX, copyThreadGroupsY, 1);
+
+	// 리소스 언바인딩
+	ID3D11ShaderResourceView* nullSRV = nullptr;
+	ID3D11UnorderedAccessView* nullUAV = nullptr;
+	GetDeviceContext()->CSSetShaderResources(0, 1, &nullSRV);
+	GetDeviceContext()->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
+
+
+	// 2단계: 복사된 깊이 버퍼에서 HZB 생성
+	// 각 mip 레벨 생성
+	for (uint32 mipLevel = 0; mipLevel < 4; ++mipLevel)
+	{
+		uint32 targetWidth = fullWidth >> mipLevel;
+		uint32 targetHeight = fullHeight >> mipLevel;
+		uint32 sourceWidth = (mipLevel == 0) ? fullWidth : (fullWidth >> (mipLevel - 1));
+		uint32 sourceHeight = (mipLevel == 0) ? fullHeight : (fullHeight >> (mipLevel - 1));
+
+		// 최소 크기 1x1 보장
+		targetWidth = targetWidth > 0 ? targetWidth : 1;
+		targetHeight = targetHeight > 0 ? targetHeight : 1;
+		sourceWidth = sourceWidth > 0 ? sourceWidth : 1;
+		sourceHeight = sourceHeight > 0 ? sourceHeight : 1;
+
+		// 상수 버퍼 업데이트
+		FHZBConstants constants = {};
+		constants.SourceDimensions = FVector2(static_cast<float>(sourceWidth), static_cast<float>(sourceHeight));
+		constants.TargetDimensions = FVector2(static_cast<float>(targetWidth), static_cast<float>(targetHeight));
+		constants.MipLevel = mipLevel;
+
+		D3D11_MAPPED_SUBRESOURCE mappedResource = {};
+		GetDeviceContext()->Map(HZBConstantBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mappedResource);
+		memcpy(mappedResource.pData, &constants, sizeof(FHZBConstants));
+		GetDeviceContext()->Unmap(HZBConstantBuffer, 0);
+
+		// 리소스 바인딩
+		GetDeviceContext()->CSSetConstantBuffers(0, 1, &HZBConstantBuffer);
+
+		if (mipLevel == 0)
+		{
+			// Level 0: 복사된 깊이 버퍼에서 복사
+			GetDeviceContext()->CSSetShaderResources(0, 1, &HZBDepthCopySRV);
+		}
+		else
+		{
+			// Level 1+: 이전 mip level에서 다운샘플링
+			ID3D11ShaderResourceView* prevSRV = HZBSRVs[mipLevel - 1];
+			GetDeviceContext()->CSSetShaderResources(0, 1, &prevSRV);
+		}
+
+		GetDeviceContext()->CSSetUnorderedAccessViews(0, 1, &HZBUAVs[mipLevel], nullptr);
+
+		// Dispatch
+		uint32 threadGroupsX = (targetWidth + 7) / 8;
+		uint32 threadGroupsY = (targetHeight + 7) / 8;
+		DispatchComputeShader(HZBComputeShader, threadGroupsX, threadGroupsY, 1);
+
+		// UAV 언바인딩
+		ID3D11UnorderedAccessView* nullUAV = nullptr;
+		GetDeviceContext()->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
+
+		// GPU 동기화 - UAV 쓰기 완료 대기
+		if (mipLevel < 3)  // 마지막 레벨이 아닌 경우에만
+		{
+			// UAV 배리어를 통해 이전 레벨의 쓰기가 완료되었음을 보장
+			ID3D11UnorderedAccessView* barrierUAV = HZBUAVs[mipLevel];
+			GetDeviceContext()->CSSetUnorderedAccessViews(0, 1, &barrierUAV, nullptr);
+			GetDeviceContext()->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
+		}
+	}
+
+	// SRV 언바인딩
+	ID3D11ShaderResourceView* nullSRV2 = nullptr;
+	GetDeviceContext()->CSSetShaderResources(0, 1, &nullSRV2);
+
+	// 깊이 스텐실 뷰 다시 바인딩
+	ID3D11RenderTargetView* rtv2 = DeviceResources->GetRenderTargetView();
+	GetDeviceContext()->OMSetRenderTargets(1, &rtv2, DeviceResources->GetDepthStencilView());
+
+}
+
+
+
+/**
+ * @brief HZB에서 특정 좌표의 깊이값을 샘플링하는 함수
+ * @param mipLevel 샘플링할 mip level (0~3)
+ * @param x X 좌표 (mip level에 맞는 좌표계)
+ * @param y Y 좌표 (mip level에 맞는 좌표계)
+ * @return 해당 위치의 깊이값 (0.0~1.0), 실패시 -1.0
+ */
+float URenderer::SampleHZBDepth(uint32 mipLevel, uint32 x, uint32 y) const
+{
+	if (mipLevel >= 4 || !HZBTextures[mipLevel])
+	{
+		return -1.0f;
+	}
+
+	// 스테이징 텍스처 생성 (1x1 픽셀)
+	D3D11_TEXTURE2D_DESC stagingDesc = {};
+	stagingDesc.Width = 1;
+	stagingDesc.Height = 1;
+	stagingDesc.MipLevels = 1;
+	stagingDesc.ArraySize = 1;
+	stagingDesc.Format = DXGI_FORMAT_R32_FLOAT;
+	stagingDesc.SampleDesc.Count = 1;
+	stagingDesc.SampleDesc.Quality = 0;
+	stagingDesc.Usage = D3D11_USAGE_STAGING;
+	stagingDesc.BindFlags = 0;
+	stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	stagingDesc.MiscFlags = 0;
+
+	ID3D11Texture2D* stagingTexture = nullptr;
+	HRESULT hr = GetDevice()->CreateTexture2D(&stagingDesc, nullptr, &stagingTexture);
+	if (FAILED(hr))
+	{
+		return -1.0f;
+	}
+
+	// 특정 픽셀만 복사
+	D3D11_BOX sourceBox = {};
+	sourceBox.left = x;
+	sourceBox.top = y;
+	sourceBox.front = 0;
+	sourceBox.right = x + 1;
+	sourceBox.bottom = y + 1;
+	sourceBox.back = 1;
+
+	GetDeviceContext()->CopySubresourceRegion(
+		stagingTexture, 0, 0, 0, 0,
+		HZBTextures[mipLevel], 0, &sourceBox
+	);
+
+	// CPU에서 데이터 읽기
+	D3D11_MAPPED_SUBRESOURCE mappedResource = {};
+	hr = GetDeviceContext()->Map(stagingTexture, 0, D3D11_MAP_READ, 0, &mappedResource);
+
+	float result = -1.0f;
+	if (SUCCEEDED(hr))
+	{
+		float* depthData = static_cast<float*>(mappedResource.pData);
+		result = depthData[0];
+		GetDeviceContext()->Unmap(stagingTexture, 0);
+	}
+
+	stagingTexture->Release();
+	return result;
+}
+
+/**
+ * @brief HZB의 특정 mip level에서 영역의 최대 깊이값을 찾는 함수
+ * @param mipLevel 검사할 mip level (0~3)
+ * @param startX 시작 X 좌표
+ * @param startY 시작 Y 좌표
+ * @param width 영역 너비
+ * @param height 영역 높이
+ * @return 영역 내 최대 깊이값 (0.0~1.0), 실패시 -1.0
+ */
+float URenderer::SampleHZBRegionMaxDepth(uint32 mipLevel, uint32 startX, uint32 startY, uint32 width, uint32 height) const
+{
+	if (mipLevel >= 4 || !HZBTextures[mipLevel] || width == 0 || height == 0)
+	{
+		return -1.0f;
+	}
+
+	// 스테이징 텍스처 생성
+	D3D11_TEXTURE2D_DESC stagingDesc = {};
+	stagingDesc.Width = width;
+	stagingDesc.Height = height;
+	stagingDesc.MipLevels = 1;
+	stagingDesc.ArraySize = 1;
+	stagingDesc.Format = DXGI_FORMAT_R32_FLOAT;
+	stagingDesc.SampleDesc.Count = 1;
+	stagingDesc.SampleDesc.Quality = 0;
+	stagingDesc.Usage = D3D11_USAGE_STAGING;
+	stagingDesc.BindFlags = 0;
+	stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+	stagingDesc.MiscFlags = 0;
+
+	ID3D11Texture2D* stagingTexture = nullptr;
+	HRESULT hr = GetDevice()->CreateTexture2D(&stagingDesc, nullptr, &stagingTexture);
+	if (FAILED(hr))
+	{
+		return -1.0f;
+	}
+
+	// 특정 영역 복사
+	D3D11_BOX sourceBox = {};
+	sourceBox.left = startX;
+	sourceBox.top = startY;
+	sourceBox.front = 0;
+	sourceBox.right = startX + width;
+	sourceBox.bottom = startY + height;
+	sourceBox.back = 1;
+
+	GetDeviceContext()->CopySubresourceRegion(
+		stagingTexture, 0, 0, 0, 0,
+		HZBTextures[mipLevel], 0, &sourceBox
+	);
+
+	// CPU에서 데이터 읽기
+	D3D11_MAPPED_SUBRESOURCE mappedResource = {};
+	hr = GetDeviceContext()->Map(stagingTexture, 0, D3D11_MAP_READ, 0, &mappedResource);
+
+	float maxDepth = -1.0f;
+	if (SUCCEEDED(hr))
+	{
+		float* depthData = static_cast<float*>(mappedResource.pData);
+		maxDepth = 0.0f;
+
+		for (uint32 y = 0; y < height; ++y)
+		{
+			for (uint32 x = 0; x < width; ++x)
+			{
+				uint32 index = y * (mappedResource.RowPitch / sizeof(float)) + x;
+				maxDepth = std::max(maxDepth, depthData[index]);
+			}
+		}
+
+		GetDeviceContext()->Unmap(stagingTexture, 0);
+	}
+
+	stagingTexture->Release();
+	return maxDepth;
 }
