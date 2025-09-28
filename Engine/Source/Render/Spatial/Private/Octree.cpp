@@ -215,6 +215,61 @@ void FOctree::FOctreeNode::QueryFrustum(const FFrustum& Frustum, TArray<UPrimiti
 	}
 }
 
+void FOctree::FOctreeNode::QueryFrustumWithOcclusion(const FFrustum& Frustum, TArray<UPrimitiveComponent*>& Results,
+	bool (*IsOccludedFunc)(const FAABB&, const void*), const void* OcclusionContext) const
+{
+	/**
+	 * @brief Frustum과 교집합하고 옥클루전되지 않은 모든 오브젝트를 찾습니다
+	 * 노드 레벨에서 옥클루전 컬링을 수행합니다
+	 */
+
+	 // 1. 이 노드가 Frustum과 교집합하는지 확인
+	if (!Frustum.IsBoxInFrustum(Bounds))
+		return;  // 이 노드와 모든 자식 스킵
+
+	// 2. 계층적 노드 옥클루전 - n 프레임 연속 시스템
+	if (IsOccludedFunc)
+	{
+		bool bIsNodeOccluded = IsOccludedFunc(Bounds, OcclusionContext);
+
+		// 노드 옥클루전 상태 업데이트
+		UpdateNodeOcclusionState(bIsNodeOccluded);
+
+		// n 프레임 이상 연속으로 가려진 경우에만 실제 컬링
+		if (ShouldCullNodeForOcclusion())
+		{
+			// 노드 레벨 컬링: 이 노드와 모든 자식, 객체들을 스킵
+			return;
+		}
+	}
+
+	// 3. 노드가 가려지지 않았으므로 이 노드의 모든 객체들을 추가
+	for (UPrimitiveComponent* Object : Objects)
+	{
+		FVector Min, Max;
+		Object->GetWorldAABB(Min, Max);
+		FAABB ObjectBounds(Min, Max);
+
+		if (Frustum.IsBoxInFrustum(ObjectBounds))
+		{
+			Results.push_back(Object);
+		}
+	}
+
+	// 5. 자식들도 재귀적으로 쿼리
+	if (!bIsLeaf)
+	{
+		for (FOctreeNode* Child : Children)
+		{
+			if (Child)
+			{
+				Child->QueryFrustumWithOcclusion(Frustum, Results, IsOccludedFunc, OcclusionContext);
+			}
+		}
+	}
+}
+
+
 void FOctree::FOctreeNode::Clear()
 {
 	/**
@@ -439,6 +494,46 @@ TArray<UPrimitiveComponent*> FOctree::QueryFrustum(const FFrustum& Frustum) cons
 		Root->QueryFrustum(Frustum, Results);
 	}
 	return Results;
+}
+
+bool FOctree::GetLastKnownBounds(UPrimitiveComponent* Object, FAABB& OutBounds) const
+{
+	auto it = ObjectLocationMap.find(Object);
+	if (it != ObjectLocationMap.end())
+	{
+		OutBounds = it->second.LastKnownBounds;
+		return true;
+	}
+	return false;
+}
+
+TArray<UPrimitiveComponent*> FOctree::QueryFrustumWithOcclusion(const FFrustum& Frustum,
+	bool (*IsOccludedFunc)(const FAABB&, const void*), const void* OcclusionContext) const
+{
+	TArray<UPrimitiveComponent*> Results;
+	if (Root)
+	{
+		Root->QueryFrustumWithOcclusion(Frustum, Results, IsOccludedFunc, OcclusionContext);
+	}
+	return Results;
+}
+
+
+void FOctree::FOctreeNode::UpdateNodeOcclusionState(bool bIsOccludedThisFrame) const
+{
+	if (bIsOccludedThisFrame)
+	{
+		ConsecutiveOccludedFrames++;
+		if (ConsecutiveOccludedFrames >= NODE_OCCLUSION_FRAME_THRESHOLD)
+		{
+			bShouldCullForOcclusion = true;
+		}
+	}
+	else
+	{
+		ConsecutiveOccludedFrames = 0;
+		bShouldCullForOcclusion = false;
+	}
 }
 
 uint32 FOctree::GetObjectCount() const
