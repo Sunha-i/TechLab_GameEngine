@@ -19,6 +19,7 @@
 #include "Texture/Public/TextureRenderProxy.h"
 #include "Source/Component/Mesh/Public/StaticMesh.h"
 #include "Render/Spatial/Public/Frustum.h"
+#include "Utility/Public/ScopeCycleCounter.h"
 
 IMPLEMENT_SINGLETON_CLASS_BASE(URenderer)
 
@@ -365,6 +366,7 @@ void URenderer::RenderBegin() const
  */
 void URenderer::RenderLevel(UCamera* InCurrentCamera)
 {
+
     // Level 없으면 Early Return
     ULevel* CurrentLevel = ULevelManager::GetInstance().GetCurrentLevel();
     if (!CurrentLevel)
@@ -433,8 +435,12 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 		}
 	};
 
-	// 옥트리에서 람다 기반 렌더링 수행 (Static Primitives)
-	CurrentLevel->GetStaticOctree().QueryFrustumWithRenderCallback(ViewFrustum, IsOccludedCallback, &Context, RenderCallback, nullptr);
+
+	{
+		FScopeCycleCounter Counter(GetCullingStatId());
+		// 옥트리에서 람다 기반 렌더링 수행 (Static Primitives)
+		CurrentLevel->GetStaticOctree().QueryFrustumWithRenderCallback(ViewFrustum, IsOccludedCallback, &Context, RenderCallback, nullptr);
+	}
 
 	// Dynamic Primitives 처리
 	const auto& DynamicPrimitives = CurrentLevel->GetDynamicPrimitives();
@@ -1813,7 +1819,7 @@ void URenderer::GenerateHZB() const
 		constants.SourceDimensions = FVector2(static_cast<float>(sourceWidth), static_cast<float>(sourceHeight));
 		constants.TargetDimensions = FVector2(static_cast<float>(targetWidth), static_cast<float>(targetHeight));
 		constants.MipLevel = mipLevel;
-		constants.MinDepthClamp = 0.9f;  // Prevent near object culling issues
+		constants.MinDepthClamp = 0.5f;  // Prevent near object culling issues
 
 		D3D11_MAPPED_SUBRESOURCE mappedResource = {};
 		GetDeviceContext()->Map(HZBConstantBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mappedResource);

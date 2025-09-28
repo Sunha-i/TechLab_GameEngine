@@ -78,6 +78,13 @@ TStatId GetRayAABBStatId()
 	return TStatId(&GStat_RayAABB_Tag, FName("RayAABB"));
 }
 
+char GStat_Culling_Tag = 0;
+
+TStatId GetCullingStatId()
+{
+	return TStatId(&GStat_Culling_Tag, FName("Culling"));
+}
+
 /*---------------------------------*/
 
 // FScopeCycleCounter

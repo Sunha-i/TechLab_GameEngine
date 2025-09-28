@@ -312,7 +312,15 @@ bool ULevel::DestroyActor(AActor* InActor)
 	// Remove Primitive Component
 	for (const auto& Component : InActor->GetOwnedComponents())
 	{
-		if (auto* PrimComp = Cast<UPrimitiveComponent>(Component.Get()))
+		UActorComponent* ActorComponent = Component.Get();
+		const auto& Iterator = std::find(LevelPrimitiveComponents.begin(), LevelPrimitiveComponents.end(), ActorComponent);
+		if(Iterator != LevelPrimitiveComponents.end())
+			LevelPrimitiveComponents.erase(Iterator);
+		if (ActorComponent->GetClass() == UBillBoardComponent::StaticClass())
+		{
+			continue;
+		}
+		else if (UPrimitiveComponent* PrimComp = Cast<UPrimitiveComponent>(ActorComponent))
 		{
 			// 1) Attempt to remove from the static octree
 			StaticOctree.Remove(PrimComp);
@@ -328,7 +336,6 @@ bool ULevel::DestroyActor(AActor* InActor)
 			}
 		}
 	}
-
 	// Remove
 	delete InActor;
 
