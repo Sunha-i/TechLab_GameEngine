@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Utility/Public/StaticMeshBVH.h"
+#include "Utility/Public/ScopeCycleCounter.h"
 
 // ======= FStaticMeshBVH =======
 void FStaticMeshBVH::Clear()
@@ -333,6 +334,8 @@ bool FStaticMeshBVH::RayIntersectsAABB(const FRayCached& Ray, const FAABB& Box, 
 void FStaticMeshBVH::TraverseFrontToBack(const FRay& ModelRay, float CutoffT,
 	const std::function<void(int32)>& VisitTriangle) const
 {
+	FScopeCycleCounter Counter(GetStaticMeshBVHTraverseStatId());
+
 	if (Nodes.empty()) return;
 
 	const FRayCached RC = CacheRay(ModelRay);

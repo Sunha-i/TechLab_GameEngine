@@ -12,6 +12,7 @@
 #include "Component/Mesh/Public/StaticMeshComponent.h"
 #include "Component/Mesh/Public/StaticMesh.h"
 #include "Utility/Public/StaticMeshBVH.h"
+#include "Utility/Public/ScopeCycleCounter.h"
 
 FRay UObjectPicker::GetModelRay(const FRay& Ray, UPrimitiveComponent* Primitive)
 {
@@ -55,6 +56,8 @@ UPrimitiveComponent* UObjectPicker::PickPrimitive(UCamera* InActiveCamera, const
 
 bool UObjectPicker::PickPrimitive(UCamera* InActiveCamera, const FRay& WorldRay, UPrimitiveComponent* Primitive, float* OutDistance)
 {
+	FScopeCycleCounter Counter(GetPickPrimitiveStatId());
+
 	if (!Primitive || Primitive->GetPrimitiveType() == EPrimitiveType::BillBoard)
 	{
 		if (OutDistance)

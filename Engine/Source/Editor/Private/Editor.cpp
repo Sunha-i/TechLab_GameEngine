@@ -652,8 +652,6 @@ UPrimitiveComponent* UEditor::PickPrimitiveUsingBVH(UCamera* InCamera, const FRa
 	// 좁은단계 람다: 한 프리미티브에 대해서만 정밀 검사 수행
 	auto PreciseTest = [&](UPrimitiveComponent* Prim, float& InOutHitDist) -> bool
 		{
-			FScopeCycleCounter Counter(GetPreciseTestStatId());
-
 			float Dist = InOutHitDist; // 현재 bestDist로 초기화
 			if (ObjectPicker.PickPrimitive(InCamera, WorldRay, Prim, &Dist) && Dist < InOutHitDist)
 			{
