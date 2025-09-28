@@ -7,6 +7,7 @@
 #include <deque>
 #include <stack>
 #include <unordered_map>
+#include <map>
 #include <unordered_set>
 #include <vector>
 #include <functional>
@@ -27,6 +28,8 @@ template<typename T, size_t N>
 using TStaticArray = std::array<T, N>;
 template<typename T, typename Container = std::deque<T>>
 using TQueue = std::queue<T, Container>;
+template<typename T, typename Container = std::vector<T>, typename Predicate = std::less<T>>
+using TPriorityQueue = std::priority_queue<T, Container, Predicate>;
 template<typename T>
 using TDeque = std::deque<T>;
 template<typename T>

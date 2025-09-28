@@ -43,6 +43,9 @@ struct FMatrix
 	FMatrix operator*(const FMatrix& InOtherMatrix) const;
 	void operator*=(const FMatrix& InOtherMatrix);
 
+	FMatrix operator+(const FMatrix& InOtherMatrix) const;
+	void operator+=(const FMatrix& InOtherMatrix);
+
 	/**
 	* @brief Position의 정보를 행렬로 변환하여 제공하는 함수
 	*/
