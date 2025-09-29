@@ -30,8 +30,8 @@ public:
 
 	// front-to-back 트래버설 중 조기 가지치기 + 리프에서 정밀 검사 수행 (람다 버전)
 	// - InOutBestDist: 초기에는 +inf, 정밀 히트가 갱신하면 더 작은 값으로 업데이트됨
-    // - PreciseTest: (Primitive, inOutHitDist) -> true/false, true이면 inOutHitDist에 거리 기록
-    // - 반환: 히트 유무
+	// - PreciseTest: (Primitive, inOutHitDist) -> true/false, true이면 inOutHitDist에 거리 기록
+	// - 반환: 히트 유무
 	template<typename TVisitor>
 	bool TraverseFrontToBackFirstHit(const FRay& Ray,
 		float& InOutBestDist,
@@ -53,7 +53,8 @@ public:
 		int32 SP = 0;
 
 		float RootTMin, RootTMax;
-		if (!RayIntersectsAABB(Cached, Nodes[0].Bounds, RootTMin, RootTMax)) return false;
+		// use node-index based slab test (SoA) for root
+		if (!RayIntersectsAABB_NodeIndex(Cached, 0, RootTMin, RootTMax)) return false;
 		Stack[SP++] = { 0, RootTMin };
 
 		while (SP > 0)
@@ -69,7 +70,8 @@ public:
 					const int64 PrimIdx = Indices[N.Start + i];
 
 					float PTMin, PTMax;
-					if (!RayIntersectsAABB(Cached, PrimBounds[PrimIdx], PTMin, PTMax)) continue;
+					// use prim-index slab test (SoA) for leaf prims
+					if (!RayIntersectsAABB_PrimIndex(Cached, PrimIdx, PTMin, PTMax)) continue;
 					if (PTMin > InOutBestDist) continue;
 
 					UPrimitiveComponent* Prim = Primitives[PrimIdx];
@@ -84,8 +86,9 @@ public:
 			else
 			{
 				float LTMin, LTMax, RTMin, RTMax;
-				const bool bHitL = (N.Left >= 0) && RayIntersectsAABB(Cached, Nodes[N.Left].Bounds, LTMin, LTMax) && LTMin <= InOutBestDist;
-				const bool bHitR = (N.Right >= 0) && RayIntersectsAABB(Cached, Nodes[N.Right].Bounds, RTMin, RTMax) && RTMin <= InOutBestDist;
+				// use node-index slab test (SoA) for children
+				const bool bHitL = (N.Left >= 0) && RayIntersectsAABB_NodeIndex(Cached, N.Left, LTMin, LTMax) && LTMin <= InOutBestDist;
+				const bool bHitR = (N.Right >= 0) && RayIntersectsAABB_NodeIndex(Cached, N.Right, RTMin, RTMax) && RTMin <= InOutBestDist;
 
 				if (bHitL & bHitR)
 				{
@@ -146,4 +149,54 @@ private:
 	// 부분 리핏 보조
 	void RefitLeafBounds(int64 LeafNodeIndex);
 	void RefitInternalBounds(int64 NodeIndex);
+
+	// Structure-of-Arrays caches for cache-friendly access (hot paths) ---
+	mutable TArray<float> PrimMinX;
+	mutable TArray<float> PrimMinY;
+	mutable TArray<float> PrimMinZ;
+	mutable TArray<float> PrimMaxX;
+	mutable TArray<float> PrimMaxY;
+	mutable TArray<float> PrimMaxZ;
+	mutable TArray<float> PrimCentX;
+	mutable TArray<float> PrimCentY;
+	mutable TArray<float> PrimCentZ;
+
+	// Ensure SoA arrays are sized to PrimBounds.size()
+	void EnsurePrimSoASize() const;
+
+	// Hot-path primitive-index based AABB slab test (uses SoA arrays) - faster than materializing FAABB
+	bool RayIntersectsAABB_PrimIndex(const FRayCached& Ray, int64 PrimIdx, float& OutTMin, float& OutTMax) const;
+
+	// Compute union bounds of PrimBounds[IndexPtr[0..Count-1]] into OutMin/OutMax
+	void ComputeBoundsForRange(const int64* IndexPtr, int64 Count, FVector& OutMin, FVector& OutMax) const;
+
+	// Compute centroid bounds (min/max of primitive centroids) for IndexPtr range
+	void ComputeCentroidBoundsForRange(const int64* IndexPtr, int64 Count, FVector& OutCentMin, FVector& OutCentMax) const;
+
+	// Initialize a leaf node at NodeIndex using IndexPtr range
+	void MakeLeafNode(int64 NodeIndex, const FVector& BMin, const FVector& BMax, int64* IndexPtr, int64 Count);
+
+	// Find best split using binned SAH, returns (BestAxis, BestSplitBin, BestCost).
+	// If no valid split found, BestAxis will be -1.
+	void FindBestSplit(const int64* IndexPtr, int64 Count, const FVector& CentMin, const FVector& CentMax, int& OutBestAxis, int& OutBestSplitBin, float& OutBestCost) const;
+
+	// Internal AABB intersection that returns TMin/TMax if hit.
+	bool RayIntersectsAABBInternal(const FRayCached& Ray, const FAABB& Box, float& OutTMin, float& OutTMax) const;
+
+	// Node bounds SoA (cache-friendly) - mutable because traversal is const
+	mutable TArray<float> NodeMinX;
+	mutable TArray<float> NodeMinY;
+	mutable TArray<float> NodeMinZ;
+	mutable TArray<float> NodeMaxX;
+	mutable TArray<float> NodeMaxY;
+	mutable TArray<float> NodeMaxZ;
+
+	// Ensure Node SoA arrays sized
+	void EnsureNodeSoASize() const;
+
+	// Build Node SoA from Nodes[].Bounds (call once after Build and after refit phases)
+	void BuildNodeSoA() const;
+
+	// Hot-path node-index based slab test using Node SoA
+	bool RayIntersectsAABB_NodeIndex(const FRayCached& Ray, int64 NodeIdx, float& OutTMin, float& OutTMax) const;
 };
