@@ -10,6 +10,9 @@ IMPLEMENT_SINGLETON_CLASS_BASE(UConfigManager)
 
 UConfigManager::UConfigManager()
 	: EditorIniFileName("editor.ini")
+	, bLODEnabled(true)
+	, LODDistance0(25.0f)
+	, LODDistance1(40.0f)
 {
 	LoadEditorSetting();
 }
@@ -47,6 +50,9 @@ void UConfigManager::LoadEditorSetting()
 			else if (Key == "LeftSplitterRatio") LeftSplitterRatio = std::stof(Value);
 			else if (Key == "RightSplitterRatio") RightSplitterRatio = std::stof(Value);
 			else if (Key == "LastUsedLevelPath") LastUsedLevelPath = Value;
+			else if (Key == "LODEnabled") bLODEnabled = (Value == "true" || Value == "1");
+			else if (Key == "LODDistance0") LODDistance0 = std::stof(Value);
+			else if (Key == "LODDistance1") LODDistance1 = std::stof(Value);
 		}
 		catch (const std::exception&) {}
 	}
@@ -63,6 +69,11 @@ void UConfigManager::SaveEditorSetting()
 		Ofs << "LeftSplitterRatio=" << LeftSplitterRatio << "\n";
 		Ofs << "RightSplitterRatio=" << RightSplitterRatio << "\n";
 		Ofs << "LastUsedLevelPath=" << LastUsedLevelPath << "\n";
+		Ofs << "\n";
+		Ofs << "; Rendering Settings\n";
+		Ofs << "LODEnabled=" << (bLODEnabled ? "true" : "false") << "\n";
+		Ofs << "LODDistance0=" << LODDistance0 << "\n";
+		Ofs << "LODDistance1=" << LODDistance1 << "\n";
 	}
 }
 
@@ -158,4 +169,22 @@ void UConfigManager::SetCameraSettingsFromJson(const JSON& InData)
 		FJsonSerializer::ReadArrayFloat(InData, "NearClip", ViewportCameraSettings[Index].NearClip);
 		FJsonSerializer::ReadVector(InData, "Rotation", ViewportCameraSettings[Index].Rotation);
 	}
+}
+
+bool UConfigManager::GetConfigValueBool(const FString& Key, bool DefaultValue)
+{
+	if (Key == "LODEnabled")
+		return bLODEnabled;
+
+	return DefaultValue;
+}
+
+float UConfigManager::GetConfigValueFloat(const FString& Key, float DefaultValue)
+{
+	if (Key == "LODDistance0")
+		return LODDistance0;
+	else if (Key == "LODDistance1")
+		return LODDistance1;
+
+	return DefaultValue;
 }

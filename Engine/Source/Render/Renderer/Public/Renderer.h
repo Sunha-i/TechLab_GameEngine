@@ -175,6 +175,9 @@ public:
 
 	void SetIsResizing(bool isResizing) { bIsResizing = isResizing; }
 
+	// Config Loading
+	void LoadLODSettings();
+
 private:
 	mutable struct FLODStats
 	{
@@ -184,6 +187,11 @@ private:
 		uint32 LOD1Count = 0;
 		uint32 LOD2Count = 0;
 	} LODStats;
+
+	// LOD Config Settings
+	bool bLODEnabled = true;
+	float LODDistanceSquared0 = 625.0f;   // 25^2 = 625
+	float LODDistanceSquared1 = 1600.0f;  // 40^2 = 1600
 	// 카메라 위치 캐싱 (성능 최적화)
 	mutable FVector LastFrameCameraPos;
 

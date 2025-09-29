@@ -109,6 +109,10 @@ public:
 
 	void SetViewportCameraData(int InIndex, const FViewportCameraData& InData) { ViewportCameraSettings[InIndex] = InData; }
 
+	// LOD 설정 관련 함수들
+	bool GetConfigValueBool(const FString& Key, bool DefaultValue);
+	float GetConfigValueFloat(const FString& Key, float DefaultValue);
+
 private:
 	// ini 파일에 저장
 	FName EditorIniFileName;
@@ -118,6 +122,11 @@ private:
 	float LeftSplitterRatio;
 	float RightSplitterRatio;
 	FString LastUsedLevelPath;
+
+	// LOD 설정
+	bool bLODEnabled;
+	float LODDistance0;
+	float LODDistance1;
 
 	// Json으로 Level에 같이 저장
 	FViewportCameraData ViewportCameraSettings[4];

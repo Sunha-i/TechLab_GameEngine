@@ -13,6 +13,7 @@
 #include "Level/Public/Level.h"
 #include "Manager/Level/Public/LevelManager.h"
 #include "Manager/UI/Public/UIManager.h"
+#include "Manager/Config/Public/ConfigManager.h"
 #include "Render/UI/Overlay/Public/StatOverlay.h"
 #include "Texture/Public/Material.h"
 #include "Texture/Public/Texture.h"
@@ -56,6 +57,9 @@ void URenderer::Init(HWND InWindowHandle)
 
 	// Compute Shader 테스트 실행 (한번만)
 	TestComputeShaderExecution();
+
+	// LOD 설정 로드
+	LoadLODSettings();
 }
 
 void URenderer::Release()
@@ -2593,11 +2597,15 @@ __forceinline void URenderer::UpdateLODFast(UStaticMeshComponent* MeshComp, cons
 	const float dz = CameraPos.Z - ObjPos.Z;
 	const float DistSq = dx * dx + dy * dy + dz * dz;
 
-	// 하드코딩된 임계값으로 초고속 LOD 선택
+	// Config 기반 LOD 선택
 	int NewLOD;
-	if (DistSq > 10000.0f)      // 100^2
+	if (!bLODEnabled)
+	{
+		NewLOD = 0;  // LOD 비활성화 시 최고 품질
+	}
+	else if (DistSq > LODDistanceSquared1)
 		NewLOD = 2;
-	else if (DistSq > 2500.0f)  // 50^2
+	else if (DistSq > LODDistanceSquared0)
 		NewLOD = 1;
 	else
 		NewLOD = 0;
@@ -2616,4 +2624,25 @@ __forceinline void URenderer::UpdateLODFast(UStaticMeshComponent* MeshComp, cons
 		case 2: LODStats.LOD2Count++; break;
 		}
 	}
+}
+
+void URenderer::LoadLODSettings()
+{
+	// Config Manager를 통해 LOD 설정 로드
+	UConfigManager& ConfigManager = UConfigManager::GetInstance();
+
+	// LOD 활성화 설정
+	bLODEnabled = ConfigManager.GetConfigValueBool("LODEnabled", true);
+
+	// LOD 거리 설정 (일반 거리 값을 제곱해서 저장)
+	float LODDistance0 = ConfigManager.GetConfigValueFloat("LODDistance0", 25.0f);
+	float LODDistance1 = ConfigManager.GetConfigValueFloat("LODDistance1", 40.0f);
+
+	LODDistanceSquared0 = LODDistance0 * LODDistance0;
+	LODDistanceSquared1 = LODDistance1 * LODDistance1;
+
+	UE_LOG("LOD Settings Loaded - Enabled: %s, Distance0: %.1f (%.0f), Distance1: %.1f (%.0f)",
+		bLODEnabled ? "true" : "false",
+		LODDistance0, LODDistanceSquared0,
+		LODDistance1, LODDistanceSquared1);
 }
