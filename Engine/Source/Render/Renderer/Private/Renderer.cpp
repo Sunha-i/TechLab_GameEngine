@@ -1,6 +1,5 @@
 #include "pch.h"
 #include "Render/Renderer/Public/Renderer.h"
-// CommandBuffer 제거됨 - 직접 렌더링으로 변경
 #include <chrono>
 #include "Render/Renderer/Public/Pipeline.h"
 #include "Render/FontRenderer/Public/FontRenderer.h"
@@ -35,7 +34,7 @@ void URenderer::Init(HWND InWindowHandle)
 	Pipeline = new UPipeline(GetDeviceContext());
 	ViewportClient = new FViewport();
 	
-	// CommandBuffer 제거됨 - 직접 렌더링 모드로 동작
+	// 렌더링 모드로 동작
 
 	// 래스터라이저 상태 생성
 	CreateRasterizerState();
@@ -68,7 +67,6 @@ void URenderer::Release()
 	ReleaseDepthStencilState();
 	ReleaseRasterizerState();
 
-	// CommandBuffer 제거됨
 
 	SafeDelete(ViewportClient);
 
@@ -2581,7 +2579,7 @@ void URenderer::ReleaseCachedHZB() const
 	CachedStagingHeight = 0;
 }
 
-// CommandBuffer 관련 메소드들 제거됨 - 직접 렌더링 모드로 변경
+// 렌더링 모드로 변경
 
 __forceinline void URenderer::UpdateLODFast(UStaticMeshComponent* MeshComp, const FVector& CameraPos) const
 {

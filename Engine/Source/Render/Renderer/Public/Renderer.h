@@ -15,7 +15,6 @@ class UEditor;
 class UFontRenderer;
 class FViewport;
 class UCamera;
-// CommandBuffer 제거됨 - 직접 렌더링으로 변경
 
 /**
  * @brief Rendering Pipeline 전반을 처리하는 클래스
@@ -176,7 +175,6 @@ public:
 
 	void SetIsResizing(bool isResizing) { bIsResizing = isResizing; }
 
-	// CommandBuffer 기능 제거됨 - 직접 렌더링 모드로 대체
 
 private:
 	mutable struct FLODStats
@@ -203,7 +201,6 @@ private:
 	UPipeline* Pipeline = nullptr;
 	UDeviceResources* DeviceResources = nullptr;
 	UFontRenderer* FontRenderer = nullptr;
-	// USimpleCommandBuffer* CommandBuffer = nullptr; // 제거됨
 	TArray<UPrimitiveComponent*> PrimitiveComponents;
 
 	ID3D11DepthStencilState* DefaultDepthStencilState = nullptr;
