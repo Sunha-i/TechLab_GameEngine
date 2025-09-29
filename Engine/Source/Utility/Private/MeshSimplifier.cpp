@@ -40,6 +40,80 @@ float CalculateQuadricError(const FVector& point, const FMatrix& quadric)
 	return qx * x + qy * y + qz * z + qw;
 }
 
+// Get shared face count between two vertices
+int GetSharedFaceCount(int v1, int v2, const TArray<UMeshSimplifier::FSimplifyFace>& faces)
+{
+	int sharedFaceCount = 0;
+	for (const auto& face : faces)
+	{
+		if (!face.bIsActive) continue;
+
+		bool hasV1 = (face.V[0] == v1 || face.V[1] == v1 || face.V[2] == v1);
+		bool hasV2 = (face.V[0] == v2 || face.V[1] == v2 || face.V[2] == v2);
+
+		if (hasV1 && hasV2)
+			++sharedFaceCount;
+	}
+	return sharedFaceCount;
+}
+
+// Check if an edge is a boundary edge (shared by only one face)
+bool IsBoundaryEdge(int v1, int v2, const TArray<UMeshSimplifier::FSimplifyFace>& faces)
+{
+	return GetSharedFaceCount(v1, v2, faces) == 1;
+}
+
+// Get common neighbors between two vertices
+TArray<int> GetCommonNeighbors(int v1, int v2, const std::vector<std::unordered_set<int>>& adjacency)
+{
+	TArray<int> commonNeighbors;
+	for (int neighbor : adjacency[v1])
+	{
+		if (adjacency[v2].count(neighbor) > 0 && neighbor != v1 && neighbor != v2)
+			commonNeighbors.push_back(neighbor);
+	}
+	return commonNeighbors;
+}
+
+// ULTRA-CONSERVATIVE: Check if any vertex is on boundary
+bool IsVertexOnBoundary(int vertexIndex, const TArray<UMeshSimplifier::FSimplifyFace>& faces,
+	const std::vector<std::unordered_set<int>>& adjacency)
+{
+	// Count how many faces each edge from this vertex appears in
+	for (int neighbor : adjacency[vertexIndex])
+	{
+		int edgeFaceCount = GetSharedFaceCount(vertexIndex, neighbor, faces);
+		if (edgeFaceCount == 1) // Boundary edge found
+			return true;
+	}
+	return false;
+}
+
+// Check if edge collapse is valid (maintains manifold and watertight properties)
+bool IsValidEdgeCollapse(int v1, int v2, const TArray<UMeshSimplifier::FSimplifyFace>& faces,
+	const std::vector<std::unordered_set<int>>& adjacency, const TArray<UMeshSimplifier::FSimplifyVertex>& vertices,
+	const FVector& newPosition)
+{
+	// ULTRA-CONSERVATIVE POLICY: Don't collapse any edge involving boundary vertices
+	if (IsVertexOnBoundary(v1, faces, adjacency) || IsVertexOnBoundary(v2, faces, adjacency))
+		return false;
+
+	int sharedFaceCount = GetSharedFaceCount(v1, v2, faces);
+
+	// Only allow interior edges (shared by exactly 2 faces)
+	if (sharedFaceCount != 2)
+		return false;
+
+	// Must have exactly 2 common neighbors to maintain manifold property
+	TArray<int> commonNeighbors = GetCommonNeighbors(v1, v2, adjacency);
+	if (commonNeighbors.size() != 2)
+		return false;
+
+	// Note: Face inversion check removed for simplicity and safety
+
+	return true;
+}
+
 FStaticMesh* UMeshSimplifier::Simplify(const FStaticMesh* InOriginalMesh, float InTargetRatio)
 {
 	if (!InOriginalMesh || InTargetRatio <= 0.0f || InTargetRatio >= 1.0f)
@@ -57,6 +131,9 @@ FStaticMesh* UMeshSimplifier::Simplify(const FStaticMesh* InOriginalMesh, float 
 	{
 		FSimplifyVertex sv;
 		sv.Position = v.Position;
+		sv.Normal = v.Normal;
+		sv.Color = v.Color;
+		sv.TexCoord = v.TexCoord;
 		sv.Quadric = FMatrix(); // Initialize to zero matrix
 		sv.bIsActive = true;
 		vertices.push_back(sv);
@@ -124,10 +201,8 @@ FStaticMesh* UMeshSimplifier::Simplify(const FStaticMesh* InOriginalMesh, float 
 		// Combined quadric
 		FMatrix combinedQuadric = vertices[v1].Quadric + vertices[v2].Quadric;
 
-		// For simplicity, use midpoint as optimal position
+		// SAFE POSITION: Use midpoint (simple and predictable)
 		FVector midpoint = (vertices[v1].Position + vertices[v2].Position) * 0.5f;
-
-		// Calculate error at midpoint
 		float error = CalculateQuadricError(midpoint, combinedQuadric);
 
 		FCollapseCandidate candidate;
@@ -154,9 +229,18 @@ FStaticMesh* UMeshSimplifier::Simplify(const FStaticMesh* InOriginalMesh, float 
 
 	// 4. Perform edge collapses
 	int targetFaceCount = static_cast<int>(faces.size() * InTargetRatio);
-	int activeFaceCount = faces.size();
 
-	while (activeFaceCount > targetFaceCount && !edgeQueue.empty())
+	// Helper to count active faces accurately
+	auto countActiveFaces = [&]() -> int {
+		int count = 0;
+		for (const auto& face : faces)
+		{
+			if (face.bIsActive) count++;
+		}
+		return count;
+	};
+
+	while (countActiveFaces() > targetFaceCount && !edgeQueue.empty())
 	{
 		FCollapseCandidate candidate = edgeQueue.top();
 		edgeQueue.pop();
@@ -168,9 +252,27 @@ FStaticMesh* UMeshSimplifier::Simplify(const FStaticMesh* InOriginalMesh, float 
 		if (!vertices[v1].bIsActive || !vertices[v2].bIsActive) continue;
 		if (adjacency[v1].find(v2) == adjacency[v1].end()) continue;
 
+		// Check if edge collapse is valid (maintains manifold and watertight properties)
+		if (!IsValidEdgeCollapse(v1, v2, faces, adjacency, vertices, candidate.OptimalPosition))
+			continue;
+
 		// Perform collapse: merge v2 into v1
 		vertices[v1].Position = candidate.OptimalPosition;
 		vertices[v1].Quadric = vertices[v1].Quadric + vertices[v2].Quadric;
+
+		// CRITICAL: Interpolate vertex attributes (UV, Normal, Color)
+		// Safe normal interpolation for LH Z-up coordinate system
+		FVector newNormal = vertices[v1].Normal + vertices[v2].Normal;
+		if (newNormal.Length() > 1e-6f) // Avoid zero-length normals
+		{
+			newNormal.Normalize();
+			vertices[v1].Normal = newNormal;
+		}
+		// If normals cancel out, keep original v1 normal
+
+		vertices[v1].Color = (vertices[v1].Color + vertices[v2].Color) * 0.5f;
+		vertices[v1].TexCoord = (vertices[v1].TexCoord + vertices[v2].TexCoord) * 0.5f;
+
 		vertices[v2].bIsActive = false;
 
 		// Update faces: replace v2 with v1
@@ -194,11 +296,12 @@ FStaticMesh* UMeshSimplifier::Simplify(const FStaticMesh* InOriginalMesh, float 
 				if (face.V[0] == face.V[1] || face.V[1] == face.V[2] || face.V[2] == face.V[0])
 				{
 					face.bIsActive = false;
-					activeFaceCount--;
+					// Note: activeFaceCount is now calculated dynamically in the main loop
 				}
 			}
 		}
 
+		// SIMPLE ADJACENCY UPDATE: Original method (safer)
 		// Update adjacency: move v2's neighbors to v1
 		std::vector<int> v2Neighbors(adjacency[v2].begin(), adjacency[v2].end());
 		for (int neighbor : v2Neighbors)
@@ -221,13 +324,20 @@ FStaticMesh* UMeshSimplifier::Simplify(const FStaticMesh* InOriginalMesh, float 
 		for (int neighbor : adjacency[v1])
 		{
 			if (!vertices[neighbor].bIsActive) continue;
-			addEdgeToQueue(v1, neighbor);
+			// Only add edges that are actually valid
+			if (adjacency[neighbor].count(v1) > 0)
+			{
+				addEdgeToQueue(v1, neighbor);
+			}
 		}
 	}
 
 	// 5. Build simplified mesh
 	FStaticMesh* simplifiedMesh = new FStaticMesh();
 	std::unordered_map<int, int> oldToNewIndex;
+
+	// Copy material info from original mesh
+	simplifiedMesh->MaterialInfo = InOriginalMesh->MaterialInfo;
 
 	// Add active vertices
 	int newVertexIndex = 0;
@@ -237,7 +347,9 @@ FStaticMesh* UMeshSimplifier::Simplify(const FStaticMesh* InOriginalMesh, float 
 		{
 			FNormalVertex newVertex;
 			newVertex.Position = vertices[i].Position;
-			// Normal will be recalculated later if needed
+			newVertex.Normal = vertices[i].Normal;
+			newVertex.Color = vertices[i].Color;
+			newVertex.TexCoord = vertices[i].TexCoord; // CRITICAL: Copy UV coordinates
 
 			simplifiedMesh->Vertices.push_back(newVertex);
 			oldToNewIndex[i] = newVertexIndex++;
@@ -260,14 +372,31 @@ FStaticMesh* UMeshSimplifier::Simplify(const FStaticMesh* InOriginalMesh, float 
 		}
 	}
 
-	// Create mesh section
+	// Create mesh sections based on original mesh
 	if (!simplifiedMesh->Indices.empty())
 	{
-		FMeshSection section;
-		section.MaterialSlot = 0;
-		section.StartIndex = 0;
-		section.IndexCount = simplifiedMesh->Indices.size();
-		simplifiedMesh->Sections.push_back(section);
+		if (!InOriginalMesh->Sections.empty())
+		{
+			// Copy original sections structure (simplified mesh uses all indices in one section)
+			for (const auto& originalSection : InOriginalMesh->Sections)
+			{
+				FMeshSection section;
+				section.MaterialSlot = originalSection.MaterialSlot;
+				section.StartIndex = 0; // Simplified mesh has all indices together
+				section.IndexCount = simplifiedMesh->Indices.size();
+				simplifiedMesh->Sections.push_back(section);
+				break; // Use only the first section for now
+			}
+		}
+		else
+		{
+			// Fallback: create default section
+			FMeshSection section;
+			section.MaterialSlot = 0;
+			section.StartIndex = 0;
+			section.IndexCount = simplifiedMesh->Indices.size();
+			simplifiedMesh->Sections.push_back(section);
+		}
 	}
 
 	return simplifiedMesh;

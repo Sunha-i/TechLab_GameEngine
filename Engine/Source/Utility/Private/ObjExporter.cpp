@@ -34,11 +34,20 @@ bool UObjExporter::ExportMesh(const FStaticMesh* InMesh, const FString& InFilePa
 	OutFile << "# Triangles: " << InMesh->Indices.size() / 3 << "\n";
 	OutFile << "\n";
 
+	// Write MTL reference if original mesh has materials
+	if (!InMesh->MaterialInfo.empty())
+	{
+		// Extract filename without extension and add .mtl
+		std::filesystem::path ObjPath(InFilePath);
+		std::string MtlFileName = ObjPath.stem().string() + ".mtl";
+		OutFile << "mtllib " << MtlFileName << "\n\n";
+	}
+
 	// Write vertex data
 	WriteVertexData(OutFile, InMesh->Vertices);
-	
-	// Write face data
-	WriteFaceData(OutFile, InMesh->Indices);
+
+	// Write face data with material groups
+	WriteFaceDataWithMaterials(OutFile, InMesh->Indices, InMesh->Sections);
 
 	OutFile.close();
 	
@@ -95,7 +104,11 @@ void UObjExporter::WriteVertexData(std::ofstream& OutFile, const TArray<FNormalV
 	OutFile << "# Vertex positions\n";
 	for (const auto& Vertex : InVertices)
 	{
-		OutFile << "v " << Vertex.Position.X << " " << Vertex.Position.Y << " " << Vertex.Position.Z << "\n";
+		// Multiple rotations: final result after X-axis 180° rotation → (-X,Y,Z)
+		float ObjX = Vertex.Position.X;  // X stays flipped (X-axis rotation doesn't change X)
+		float ObjY = Vertex.Position.Y;   // Y restored (X-axis rotation flips Y back)
+		float ObjZ = -Vertex.Position.Z;   // Z restored (X-axis rotation flips Z back)
+		OutFile << "v " << ObjX << " " << ObjY << " " << ObjZ << "\n";
 	}
 	OutFile << "\n";
 
@@ -103,7 +116,9 @@ void UObjExporter::WriteVertexData(std::ofstream& OutFile, const TArray<FNormalV
 	OutFile << "# Texture coordinates\n";
 	for (const auto& Vertex : InVertices)
 	{
-		OutFile << "vt " << Vertex.TexCoord.X << " " << Vertex.TexCoord.Y << "\n";
+		// Convert back from UE coordinate system to OBJ coordinate system
+		float ObjY = 1.0f - Vertex.TexCoord.Y;
+		OutFile << "vt " << Vertex.TexCoord.X << " " << ObjY << "\n";
 	}
 	OutFile << "\n";
 
@@ -119,19 +134,57 @@ void UObjExporter::WriteVertexData(std::ofstream& OutFile, const TArray<FNormalV
 void UObjExporter::WriteFaceData(std::ofstream& OutFile, const TArray<uint32>& InIndices)
 {
 	OutFile << "# Faces\n";
-	
+
 	for (size_t i = 0; i < InIndices.size(); i += 3)
 	{
 		if (i + 2 >= InIndices.size()) break;
-		
+
 		// OBJ indices are 1-based, so add 1 to each index
 		uint32 v1 = InIndices[i] + 1;
 		uint32 v2 = InIndices[i + 1] + 1;
 		uint32 v3 = InIndices[i + 2] + 1;
-		
+
 		// Format: f v/vt/vn v/vt/vn v/vt/vn
 		OutFile << "f " << v1 << "/" << v1 << "/" << v1 << " "
 				<< v2 << "/" << v2 << "/" << v2 << " "
 				<< v3 << "/" << v3 << "/" << v3 << "\n";
+	}
+}
+
+void UObjExporter::WriteFaceDataWithMaterials(std::ofstream& OutFile, const TArray<uint32>& InIndices, const TArray<FMeshSection>& InSections)
+{
+	OutFile << "# Faces\n";
+
+	if (InSections.empty())
+	{
+		// No materials, fallback to simple face export
+		WriteFaceData(OutFile, InIndices);
+		return;
+	}
+
+	for (const auto& Section : InSections)
+	{
+		// Write material group
+		OutFile << "usemtl MatID_" << Section.MaterialSlot + 1 << "\n";
+
+		// Write faces for this material
+		uint32 StartIndex = Section.StartIndex;
+		uint32 EndIndex = StartIndex + Section.IndexCount;
+
+		for (uint32 i = StartIndex; i < EndIndex; i += 3)
+		{
+			if (i + 2 >= InIndices.size()) break;
+
+			// OBJ indices are 1-based, so add 1 to each index
+			uint32 v1 = InIndices[i] + 1;
+			uint32 v2 = InIndices[i + 1] + 1;
+			uint32 v3 = InIndices[i + 2] + 1;
+
+			// Format: f v/vt/vn v/vt/vn v/vt/vn
+			OutFile << "f " << v1 << "/" << v1 << "/" << v1 << " "
+					<< v2 << "/" << v2 << "/" << v2 << " "
+					<< v3 << "/" << v3 << "/" << v3 << "\n";
+		}
+		OutFile << "\n";
 	}
 }
