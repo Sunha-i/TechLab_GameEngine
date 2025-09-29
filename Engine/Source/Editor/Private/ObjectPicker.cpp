@@ -56,8 +56,6 @@ UPrimitiveComponent* UObjectPicker::PickPrimitive(UCamera* InActiveCamera, const
 
 bool UObjectPicker::PickPrimitive(UCamera* InActiveCamera, const FRay& WorldRay, UPrimitiveComponent* Primitive, float* OutDistance)
 {
-	FScopeCycleCounter Counter(GetPickPrimitiveStatId());
-
 	if (!Primitive || Primitive->GetPrimitiveType() == EPrimitiveType::BillBoard)
 	{
 		if (OutDistance)
