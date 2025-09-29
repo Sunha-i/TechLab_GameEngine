@@ -376,6 +376,8 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 	uint32 totalStaticPrimitives = CurrentLevel->GetStaticOctree().GetObjectCount();
 	uint32 totalDynamicPrimitives = CurrentLevel->GetDynamicPrimitives().size();
 	OcclusionStats.TotalPrimitives = totalStaticPrimitives + totalDynamicPrimitives;
+    uint32 lodCounts[3] = { 0 };
+
 
 	// Frustum Culling Test
 	FFrustum ViewFrustum = InCurrentCamera->GetViewFrustum();
@@ -407,7 +409,7 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
     const EViewModeIndex ViewMode = ULevelManager::GetInstance().GetEditor()->GetViewMode();
 
 	// 렌더링 콜백 함수
-	auto RenderCallback = [&renderedPrimitiveCount, ViewMode, this](UPrimitiveComponent* primitive, const void* context) -> void
+	auto RenderCallback = [&renderedPrimitiveCount, &lodCounts, &InCurrentCamera, ViewMode, this](UPrimitiveComponent* primitive, const void* context) -> void
 	{
 		if (!primitive) return;
 		if (!primitive->IsVisible())
@@ -432,8 +434,35 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 		switch (primitive->GetPrimitiveType())
 		{
 		case EPrimitiveType::StaticMesh:
-			RenderStaticMesh(Cast<UStaticMeshComponent>(primitive), LoadedRasterizerState);
-			break;
+            {
+                UStaticMeshComponent* MeshComponent = Cast<UStaticMeshComponent>(primitive);
+                if (MeshComponent)
+                {
+					FVector Min, Max;
+					MeshComponent->GetWorldAABB(Min, Max);
+					FVector CompLocation = (Min + Max) * 0.5f;
+					FVector CamerLocation = InCurrentCamera->GetLocation();
+					float DistSq = (CamerLocation - CompLocation).LengthSquared();
+
+					const TArray<float>& LodDistanceSq = MeshComponent->GetLODDistancesSquared();
+					int32 LodIndex = 0;
+					for (int32 i = LodDistanceSq.size() - 1; i >= 0; i--)
+					{
+						if (DistSq >= LodDistanceSq[i])
+						{
+							LodIndex = i;
+							break;
+						}
+					}
+					MeshComponent->SetCurrentLODIndex(LodIndex);
+                    if (LodIndex >= 0 && LodIndex < 3)
+                    {
+                        lodCounts[LodIndex]++;
+                    }
+                }
+			    RenderStaticMesh(MeshComponent, LoadedRasterizerState);
+			    break;
+            }
 		default:
 			RenderPrimitiveDefault(primitive, LoadedRasterizerState);
 			break;
@@ -525,6 +554,7 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
             OcclusionStats.TotalPrimitives - OcclusionStats.RenderedPrimitives,
             totalCullingRate);
         UE_LOG("Culling Time: %.2fms", OcclusionStats.OcclusionCullingTimeMs);
+		UE_LOG("LOD0: %u, LOD1: %u, LOD2: %u", lodCounts[0], lodCounts[1], lodCounts[2]);
         UE_LOG("==============================================");
     }
 
