@@ -83,8 +83,8 @@ FMatrix FMatrix::operator*(const FMatrix& InOtherMatrix) const
 	// SIMD를 사용한 4x4 행렬 곱셈 최적화
 	for (int32 i = 0; i < 4; ++i)
 	{
-		// 각 행을 SIMD 레지스터에 로드
-		__m128 row = _mm_load_ps(&Data[i][0]);
+		// 각 행을 SIMD 레지스터에 로드 (unaligned load로 안전성 확보)
+		__m128 row = _mm_loadu_ps(&Data[i][0]);
 		
 		for (int32 j = 0; j < 4; ++j)
 		{
@@ -113,54 +113,69 @@ void FMatrix::operator*=(const FMatrix& InOtherMatrix)
 	*this = (*this) * InOtherMatrix;
 }
 
+/**
+* @brief 행렬에 스칼라를 곱한 새로운 행렬을 반환하는 연산자 함수 (SIMD 최적화)
+*/
 FMatrix FMatrix::operator*(float Scalar) const
 {
 	FMatrix result;
+	__m128 scalarVec = _mm_set1_ps(Scalar);  // 스칼라 값을 4개 복사한 벡터 생성
+	
 	for (int i = 0; i < 4; ++i)
 	{
-		for (int j = 0; j < 4; ++j)
-		{
-			result.Data[i][j] = Data[i][j] * Scalar;
-		}
+		// 한 번에 한 행(4개 요소)을 처리 (unaligned load로 안전성 확보)
+		__m128 row = _mm_loadu_ps(&Data[i][0]);
+		__m128 result_row = _mm_mul_ps(row, scalarVec);
+		_mm_storeu_ps(&result.Data[i][0], result_row);
 	}
 	return result;
 }
 
+/**
+* @brief 행렬에 스칼라를 곱한 결과를 자신에게 적용하는 연산자 함수 (SIMD 최적화)
+*/
 void FMatrix::operator*=(float Scalar)
 {
+	__m128 scalarVec = _mm_set1_ps(Scalar);  // 스칼라 값을 4개 복사한 벡터 생성
+	
 	for (int i = 0; i < 4; ++i)
 	{
-		for (int j = 0; j < 4; ++j)
-		{
-			Data[i][j] *= Scalar;
-		}
+		// 한 번에 한 행(4개 요소)을 처리 (unaligned load로 안전성 확보)
+		__m128 row = _mm_loadu_ps(&Data[i][0]);
+		__m128 result_row = _mm_mul_ps(row, scalarVec);
+		_mm_storeu_ps(&Data[i][0], result_row);
 	}
 }
 
 /**
-* @brief 두 행렬합을 진행한 행렬을 반환하는 연산자 함수
+* @brief 두 행렬합을 진행한 행렬을 반환하는 연산자 함수 (SIMD 최적화)
 */
 FMatrix FMatrix::operator+(const FMatrix& InOtherMatrix) const
 {
 	FMatrix Result;
 	for (int32 i = 0; i < 4; ++i)
 	{
-		for (int32 j = 0; j < 4; ++j)
-		{
-			Result.Data[i][j] = Data[i][j] + InOtherMatrix.Data[i][j];
-		}
+		// 한 번에 한 행(4개 요소)을 처리 (unaligned load로 안전성 확보)
+		__m128 row1 = _mm_loadu_ps(&Data[i][0]);
+		__m128 row2 = _mm_loadu_ps(&InOtherMatrix.Data[i][0]);
+		__m128 result_row = _mm_add_ps(row1, row2);
+		_mm_storeu_ps(&Result.Data[i][0], result_row);
 	}
 	return Result;
 }
 
+/**
+* @brief 두 행렬합을 진행한 결과를 자신에게 적용하는 연산자 함수 (SIMD 최적화)
+*/
 void FMatrix::operator+=(const FMatrix& InOtherMatrix)
 {
 	for (int32 i = 0; i < 4; ++i)
 	{
-		for (int32 j = 0; j < 4; ++j)
-		{
-			Data[i][j] += InOtherMatrix.Data[i][j];
-		}
+		// 한 번에 한 행(4개 요소)을 처리 (unaligned load로 안전성 확보)
+		__m128 row1 = _mm_loadu_ps(&Data[i][0]);
+		__m128 row2 = _mm_loadu_ps(&InOtherMatrix.Data[i][0]);
+		__m128 result_row = _mm_add_ps(row1, row2);
+		_mm_storeu_ps(&Data[i][0], result_row);
 	}
 }
 

@@ -91,12 +91,23 @@ bool FFrustum::IsBoxInFrustum(const FAABB& Box) const
 	return true;
 }
 
-/* point test */
+/* point test (SIMD 최적화) */
 bool FFrustum::IsPointInFrustum(const FVector& Point) const
 {
+	// SIMD로 빠른 점-평면 거리 계산
+	__m128 point = _mm_set_ps(1.0f, Point.Z, Point.Y, Point.X);
+	
 	for (int i = 0; i < PlaneCount; ++i)
 	{
-		if (Planes[i].GetDistanceToPoint(Point) < 0.0f)
+		const FPlane& plane = Planes[i];
+		__m128 normal = _mm_set_ps(plane.Distance, plane.Normal.Z, plane.Normal.Y, plane.Normal.X);
+		
+		// 내적 계산 (normal · point)
+		__m128 dot = _mm_mul_ps(normal, point);
+		__m128 sum = _mm_hadd_ps(dot, dot);
+		sum = _mm_hadd_ps(sum, sum);
+		
+		if (_mm_cvtss_f32(sum) < 0.0f)
 			return false;
 	}
 	return true;

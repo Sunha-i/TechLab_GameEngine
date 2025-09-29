@@ -294,18 +294,47 @@ struct FVector4
 	 */
 	void operator*=(float Ratio);
 
+	/**
+	 * @brief FVector4의 길이 연산 함수 (SIMD 최적화)
+	 * @return 벡터의 길이
+	 */
 	float Length() const
 	{
-		return sqrtf(X * X + Y * Y + Z * Z + W * W);
+		// SIMD를 사용한 최적화
+		__m128 vec = _mm_set_ps(W, Z, Y, X);
+		__m128 squared = _mm_mul_ps(vec, vec);
+		__m128 sum = _mm_hadd_ps(squared, squared);
+		sum = _mm_hadd_ps(sum, sum);
+		return _mm_cvtss_f32(_mm_sqrt_ss(sum));
 	}
 
+	/**
+	 * @brief 단위 벡터로 변경하는 함수 (SIMD 최적화)
+	 */
 	void Normalize()
 	{
-		float Magnitude = this->Length();
-		X /= Magnitude;
-		Y /= Magnitude;
-		Z /= Magnitude;
-		W /= Magnitude;
+		// SIMD를 사용한 최적화
+		__m128 vec = _mm_set_ps(W, Z, Y, X);
+		__m128 squared = _mm_mul_ps(vec, vec);
+		__m128 sum = _mm_hadd_ps(squared, squared);
+		sum = _mm_hadd_ps(sum, sum);
+		
+		// 길이가 0에 가까우면 정규화 방지
+		float lengthSq = _mm_cvtss_f32(sum);
+		if (lengthSq > 0.00000001f)
+		{
+			__m128 invLength = _mm_rsqrt_ss(sum);
+			invLength = _mm_shuffle_ps(invLength, invLength, _MM_SHUFFLE(0, 0, 0, 0));
+			vec = _mm_mul_ps(vec, invLength);
+			
+			// 결과를 다시 할당
+			float result[4];
+			_mm_store_ps(result, vec);
+			X = result[0];
+			Y = result[1];
+			Z = result[2];
+			W = result[3];
+		}
 	}
 
 
