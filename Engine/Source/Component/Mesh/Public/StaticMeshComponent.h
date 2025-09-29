@@ -28,6 +28,14 @@ public:
 	UMaterial* GetMaterial(int32 Index) const;
 	void SetMaterial(int32 Index, UMaterial* InMaterial);
 
+	// LOD
+	int32 GetCurrentLODIndex() const { return CurrentLODIndex; }
+	void SetCurrentLODIndex(int32 InLOD) { CurrentLODIndex = InLOD; }
+    const TArray<float>& GetLODDistancesSquared() const { return LODDistancesSquared; }
+
+    ID3D11Buffer* GetVertexBuffer(int32 LODIndex) const;
+    ID3D11Buffer* GetIndexBuffer(int32 LODIndex) const;
+
 	void EnableScroll() { bIsScrollEnabled = true; }
 	void DisableScroll() { bIsScrollEnabled = false; }
 	bool IsScrollEnabled() const { return bIsScrollEnabled; }
@@ -37,6 +45,13 @@ public:
 
 private:
 	TObjectPtr<UStaticMesh> StaticMesh;
+
+    // Pointers to the buffers owned by the AssetManager
+    const TArray<ID3D11Buffer*>* VertexBuffers = nullptr;
+    const TArray<ID3D11Buffer*>* IndexBuffers = nullptr;
+
+    int32 CurrentLODIndex = 0;
+    TArray<float> LODDistancesSquared;
 
 	// MaterialList
 	TArray<UMaterial*> OverrideMaterials;

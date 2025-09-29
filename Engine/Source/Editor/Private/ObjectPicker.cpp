@@ -201,72 +201,75 @@ void UObjectPicker::PickGizmo(UCamera* InActiveCamera, const FRay& WorldRay, UGi
 //개별 primitive와 ray 충돌 검사
 bool UObjectPicker::IsRayPrimitiveCollided(UCamera* InActiveCamera, const FRay& ModelRay, UPrimitiveComponent* Primitive, const FMatrix& ModelMatrix, float* ShortestDistance)
 {
-	// StaticMeshComponent이면 Static Mesh BVH 사용 시도
+	const TArray<FNormalVertex>* Vertices = nullptr;
+	const TArray<uint32>* Indices = nullptr;
+
 	if (auto* SMC = Cast<UStaticMeshComponent>(Primitive))
 	{
-		if (UStaticMesh* Mesh = SMC->GetStaticMesh())
+		UStaticMesh* Mesh = SMC->GetStaticMesh();
+		if (!Mesh || !Mesh->IsValid()) return false;
+
+		// For static meshes, always use LOD 0 for accurate picking
+		Vertices = &Mesh->GetVertices(0);
+		Indices = &Mesh->GetIndices(0);
+
+		// Try to use the mesh's internal BVH for fast picking
+		if (const FStaticMeshBVH* MBVH = UAssetManager::GetInstance().GetStaticMeshBVH(Mesh))
 		{
-			if (const FStaticMeshBVH* MBVH = UAssetManager::GetInstance().GetStaticMeshBVH(Mesh))
+			if (!Vertices || Vertices->empty()) return false;
+
+			bool bHit = false;
+			float LocalBest = *ShortestDistance;
+
+			float CutoffT = std::numeric_limits<float>::infinity();
 			{
-				const TArray<FNormalVertex>* Vertices = Primitive->GetVerticesData();
-				const TArray<uint32>* Indices = Primitive->GetIndicesData();
-				if (!Vertices || Vertices->empty()) return false;
-
-				bool bHit = false;
-				float LocalBest = *ShortestDistance;
-
-				// 모델T 컷오프(있으면 front-to-back 가지치기 강화)
-				float CutoffT = std::numeric_limits<float>::infinity();
-				{
-					const FVector4 md(ModelRay.Direction.X, ModelRay.Direction.Y, ModelRay.Direction.Z, 0.f);
-					const FVector4 wd = md * ModelMatrix;
-					const float dirLen = sqrtf(wd.X * wd.X + wd.Y * wd.Y + wd.Z * wd.Z);
-					if (dirLen > 1e-8f && LocalBest < D3D11_FLOAT32_MAX * 0.5f)
-						CutoffT = LocalBest / dirLen;
-				}
-
-				MBVH->TraverseFrontToBack(ModelRay, CutoffT,
-					[&](int32 TriIndex)
-					{
-						auto fetch = [&](int v)->FVector
-							{
-								if (Indices)
-								{
-									const int32 i = (*Indices)[TriIndex * 3 + v];
-									return (*Vertices)[i].Position;
-								}
-								else
-								{
-									return (*Vertices)[TriIndex * 3 + v].Position;
-								}
-							};
-
-						const FVector v0 = fetch(0);
-						const FVector v1 = fetch(1);
-						const FVector v2 = fetch(2);
-
-						float Dist = LocalBest;
-						if (IsRayTriangleCollided(InActiveCamera, ModelRay, v0, v1, v2, ModelMatrix, &Dist))
-						{
-							if (Dist < LocalBest)
-							{
-								LocalBest = Dist;
-								*ShortestDistance = Dist;
-								bHit = true;
-							}
-						}
-					});
-
-				return bHit;
+				const FVector4 md(ModelRay.Direction.X, ModelRay.Direction.Y, ModelRay.Direction.Z, 0.f);
+				const FVector4 wd = md * ModelMatrix;
+				const float dirLen = sqrtf(wd.X * wd.X + wd.Y * wd.Y + wd.Z * wd.Z);
+				if (dirLen > 1e-8f && LocalBest < D3D11_FLOAT32_MAX * 0.5f)
+					CutoffT = LocalBest / dirLen;
 			}
+
+			MBVH->TraverseFrontToBack(ModelRay, CutoffT,
+				[&](int32 TriIndex)
+				{
+					auto fetch = [&](int v)->FVector
+					{
+						const int32 i = (*Indices)[TriIndex * 3 + v];
+						return (*Vertices)[i].Position;
+					};
+
+					const FVector v0 = fetch(0);
+					const FVector v1 = fetch(1);
+					const FVector v2 = fetch(2);
+
+					float Dist = LocalBest;
+					if (IsRayTriangleCollided(InActiveCamera, ModelRay, v0, v1, v2, ModelMatrix, &Dist))
+					{
+						if (Dist < LocalBest)
+						{
+							LocalBest = Dist;
+							*ShortestDistance = Dist;
+							bHit = true;
+						}
+					}
+				});
+
+			return bHit;
 		}
 	}
+    else
+    {
+        // For other primitive types (Cube, Sphere), use the old method
+        Vertices = Primitive->GetVerticesData();
+        Indices = Primitive->GetIndicesData();
+    }
 
-	// 공유 BVH가 없으면 기존 전체-삼각형 검사로 폴백
-	const uint32 NumVertices = Primitive->GetNumVertices();
-	const uint32 NumIndices = Primitive->GetNumIndices();
-	const TArray<FNormalVertex>* Vertices = Primitive->GetVerticesData();
-	const TArray<uint32>* Indices = Primitive->GetIndicesData();
+	// Fallback for non-BVH static meshes or simple primitives
+	if (!Vertices || Vertices->empty()) return false;
+
+	const uint32 NumVertices = Vertices->size();
+	const uint32 NumIndices = Indices ? Indices->size() : 0;
 
 	float Distance = D3D11_FLOAT32_MAX;
 	bool bAnyHit = false;
@@ -275,7 +278,7 @@ bool UObjectPicker::IsRayPrimitiveCollided(UCamera* InActiveCamera, const FRay& 
 	for (int32 TriIndex = 0; TriIndex < NumTriangles; ++TriIndex)
 	{
 		FVector v0, v1, v2;
-		if (Indices)
+		if (Indices && !Indices->empty())
 		{
 			v0 = (*Vertices)[(*Indices)[TriIndex * 3 + 0]].Position;
 			v1 = (*Vertices)[(*Indices)[TriIndex * 3 + 1]].Position;

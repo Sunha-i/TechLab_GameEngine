@@ -46,39 +46,31 @@ public:
 	UStaticMesh();
 	virtual ~UStaticMesh(); // 가상 소멸자 권장
 
-	// --- 데이터 연결 ---
-
-	/**
-	 * @brief AssetManager가 이 UStaticMesh 객체와 실제 데이터(FStaticMesh)를 연결합니다.
-	 * @param InStaticMeshAsset AssetManager가 소유하고 있는 FStaticMesh 데이터에 대한 포인터
-	 */
-	FStaticMesh* GetStaticMeshAsset() { return StaticMeshAsset; }
-	void SetStaticMeshAsset(FStaticMesh* InStaticMeshAsset);
+	// --- LOD 데이터 관리 ---
+	void AddLOD(FStaticMesh* InLODData);
+	FStaticMesh* GetLOD(int32 LODIndex) const;
+	int32 GetNumLODs() const;
 
 	// --- 데이터 접근자 (Getters) ---
-	// 이 UStaticMesh가 감싸고 있는 FStaticMesh의 데이터에 대한 접근을 제공합니다.
-	// 렌더러나 컴포넌트는 이 함수들을 통해 실제 데이터에 접근합니다.
-
 	const FName& GetAssetPathFileName() const;
 
-	// Geometry Data
-	const TArray<FNormalVertex>& GetVertices() const;
-	TArray<FNormalVertex>& GetVertices();
-	const TArray<uint32>& GetIndices() const;
+	// Geometry Data (LOD-aware)
+	const TArray<FNormalVertex>& GetVertices(int32 LODIndex = 0) const;
+	TArray<FNormalVertex>& GetVertices(int32 LODIndex = 0);
+	const TArray<uint32>& GetIndices(int32 LODIndex = 0) const;
 
 	// Material Data
 	UMaterial* GetMaterial(int32 MaterialIndex) const;
 	void SetMaterial(int32 MaterialIndex, UMaterial* Material);
 	int32 GetNumMaterials() const;
-	const TArray<FMeshSection>& GetSections() const;
+	const TArray<FMeshSection>& GetSections(int32 LODIndex = 0) const;
 
 	// 유효성 검사
-	bool IsValid() const { return StaticMeshAsset != nullptr; }
+	bool IsValid() const;
 
 private:
-	// 실제 데이터 본체(FStaticMesh)에 대한 비소유(non-owning) 포인터.
-	// 이 데이터의 실제 소유권 및 생명주기는 AssetManager가 책임집니다.
-	TObjectPtr<FStaticMesh> StaticMeshAsset;
+	// 이 UStaticMesh가 소유하는 모든 LOD 레벨의 실제 데이터 본체.
+	TArray<FStaticMesh*> AllLODs;
 
 	TArray<UMaterial*> Materials;
 };

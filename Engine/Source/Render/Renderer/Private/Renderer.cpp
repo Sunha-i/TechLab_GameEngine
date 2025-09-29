@@ -378,7 +378,7 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 	OcclusionStats.TotalPrimitives = totalStaticPrimitives + totalDynamicPrimitives;
 
 	// Frustum Culling Test
-    FFrustum ViewFrustum = InCurrentCamera->GetViewFrustum();
+	FFrustum ViewFrustum = InCurrentCamera->GetViewFrustum();
 
 	// 옥클루전 콜백 구조체 준비
 	struct OcclusionContext
@@ -534,16 +534,16 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 	// 람다 기반 렌더링이 이미 수행됨 - 기존 루프는 더 이상 필요하지 않음
 	/*
 	for (auto& PrimitiveComponent : VisiblePrimitives)
-    {
-        if (!PrimitiveComponent || !PrimitiveComponent->IsVisible()) continue;
+	{
+		if (!PrimitiveComponent || !PrimitiveComponent->IsVisible()) continue;
 
-        FRenderState RenderState = PrimitiveComponent->GetRenderState();
-        if (ViewMode == EViewModeIndex::VMI_Wireframe)
-        {
-            RenderState.CullMode = ECullMode::None;
-            RenderState.FillMode = EFillMode::WireFrame;
-        }
-        ID3D11RasterizerState* LoadedRasterizerState = GetRasterizerState(RenderState);
+		FRenderState RenderState = PrimitiveComponent->GetRenderState();
+		if (ViewMode == EViewModeIndex::VMI_Wireframe)
+		{
+			RenderState.CullMode = ECullMode::None;
+			RenderState.FillMode = EFillMode::WireFrame;
+		}
+		ID3D11RasterizerState* LoadedRasterizerState = GetRasterizerState(RenderState);
 
         switch (PrimitiveComponent->GetPrimitiveType())
         {
@@ -659,12 +659,20 @@ void URenderer::RenderEnd() const
 
 void URenderer::RenderStaticMesh(UStaticMeshComponent* InMeshComp, ID3D11RasterizerState* InRasterizerState)
 {
-	if (!InMeshComp->GetStaticMesh()) return;
+    UStaticMesh* MeshAsset = InMeshComp->GetStaticMesh();
+	if (!MeshAsset || !MeshAsset->IsValid()) return;
 
-	FStaticMesh* MeshAsset = InMeshComp->GetStaticMesh()->GetStaticMeshAsset();
-	if (!MeshAsset)	return;
+    // Get the LOD index that was pre-calculated in RenderLevel
+    int32 lodIndex = InMeshComp->GetCurrentLODIndex();
 
-	// Pipeline setting
+    // Get the mesh data and buffers for the selected LOD
+	FStaticMesh* MeshData = MeshAsset->GetLOD(lodIndex);
+    ID3D11Buffer* vb = InMeshComp->GetVertexBuffer(lodIndex);
+    ID3D11Buffer* ib = InMeshComp->GetIndexBuffer(lodIndex);
+
+	if (!MeshData || !vb || !ib) return;
+
+	// Set up pipeline and render
 	FPipelineInfo PipelineInfo = {
 		TextureInputLayout,
 		TextureVertexShader,
@@ -683,13 +691,13 @@ void URenderer::RenderStaticMesh(UStaticMeshComponent* InMeshComp, ID3D11Rasteri
 		InMeshComp->GetRelativeScale3D()
 	);
 
-	Pipeline->SetVertexBuffer(InMeshComp->GetVertexBuffer(), sizeof(FNormalVertex));
-	Pipeline->SetIndexBuffer(InMeshComp->GetIndexBuffer(), 0);
+	Pipeline->SetVertexBuffer(vb, sizeof(FNormalVertex));
+	Pipeline->SetIndexBuffer(ib, 0);
 
 	// If no material is assigned, render the entire mesh using the default shader
-	if (MeshAsset->MaterialInfo.empty() || InMeshComp->GetStaticMesh()->GetNumMaterials() == 0)
+	if (MeshData->MaterialInfo.empty() || InMeshComp->GetStaticMesh()->GetNumMaterials() == 0)
 	{
-		Pipeline->DrawIndexed(MeshAsset->Indices.size(), 0, 0);
+		Pipeline->DrawIndexed(MeshData->Indices.size(), 0, 0);
 		return;
 	}
 
@@ -699,7 +707,7 @@ void URenderer::RenderStaticMesh(UStaticMeshComponent* InMeshComp, ID3D11Rasteri
 		InMeshComp->SetElapsedTime(InMeshComp->GetElapsedTime() + TimeManager.GetDeltaTime());
 	}
 
-	for (const FMeshSection& Section : MeshAsset->Sections)
+	for (const FMeshSection& Section : MeshData->Sections)
 	{
 		UMaterial* Material = InMeshComp->GetMaterial(Section.MaterialSlot);
 		if (Material)

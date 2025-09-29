@@ -10,7 +10,7 @@ class UMeshSimplifier : public UObject
 {
 	GENERATED_BODY()
 
-private:
+public:
 	// Internal struct to hold vertex data during simplification
 	struct FSimplifyVertex
 	{

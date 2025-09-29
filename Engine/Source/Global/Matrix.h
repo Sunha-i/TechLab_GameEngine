@@ -43,6 +43,9 @@ struct FMatrix
 	FMatrix operator*(const FMatrix& InOtherMatrix) const;
 	void operator*=(const FMatrix& InOtherMatrix);
 
+	FMatrix operator*(float Scalar) const;
+	void operator*=(float Scalar);
+
 	FMatrix operator+(const FMatrix& InOtherMatrix) const;
 	void operator+=(const FMatrix& InOtherMatrix);
 

@@ -2,215 +2,273 @@
 #include "Global/Types.h"
 #include "Utility/Public/MeshSimplifier.h"
 #include "Component/Mesh/Public/StaticMesh.h"
+#include <queue>
+#include <unordered_map>
+#include <unordered_set>
 
 // Helper function to create a quadric matrix from a plane
-FMatrix QuadricFromPlane(const FVector& p, const FVector& n)
+FMatrix QuadricFromPlane(const FVector& point, const FVector& normal)
 {
-    float A = n.X;
-    float B = n.Y;
-    float C = n.Z;
-    float D = -n.Dot(p);
+	// Plane equation: ax + by + cz + d = 0
+	float a = normal.X;
+	float b = normal.Y;
+	float c = normal.Z;
+	float d = -normal.Dot(point);
 
-    return FMatrix(
-        A * A, A * B, A * C, A * D,
-        A * B, B * B, B * C, B * D,
-        A * C, B * C, C * C, C * D,
-        A * D, B * D, C * D, D * D
-    );
+	// Quadric matrix Q = [a b c d]^T * [a b c d]
+	return FMatrix(
+		a * a, a * b, a * c, a * d,
+		a * b, b * b, b * c, b * d,
+		a * c, b * c, c * c, c * d,
+		a * d, b * d, c * d, d * d
+	);
+}
+
+// Calculate quadric error for a point
+float CalculateQuadricError(const FVector& point, const FMatrix& quadric)
+{
+	// Error = [x y z 1] * Q * [x y z 1]^T
+	float x = point.X, y = point.Y, z = point.Z;
+
+	// First multiply: [x y z 1] * Q
+	float qx = quadric.Data[0][0] * x + quadric.Data[1][0] * y + quadric.Data[2][0] * z + quadric.Data[3][0];
+	float qy = quadric.Data[0][1] * x + quadric.Data[1][1] * y + quadric.Data[2][1] * z + quadric.Data[3][1];
+	float qz = quadric.Data[0][2] * x + quadric.Data[1][2] * y + quadric.Data[2][2] * z + quadric.Data[3][2];
+	float qw = quadric.Data[0][3] * x + quadric.Data[1][3] * y + quadric.Data[2][3] * z + quadric.Data[3][3];
+
+	// Second multiply: result * [x y z 1]^T
+	return qx * x + qy * y + qz * z + qw;
 }
 
 FStaticMesh* UMeshSimplifier::Simplify(const FStaticMesh* InOriginalMesh, float InTargetRatio)
 {
-    if (!InOriginalMesh || InTargetRatio <= 0.0f || InTargetRatio >= 1.0f)
-    {
-        return nullptr;
-    }
+	if (!InOriginalMesh || InTargetRatio <= 0.0f || InTargetRatio >= 1.0f)
+	{
+		return nullptr;
+	}
 
-    // 1. Initialize internal data structures from FStaticMesh
-    TArray<FSimplifyVertex> Vertices;
-	TArray<FSimplifyFace> Faces;
-    Vertices.reserve(InOriginalMesh->Vertices.size());
-    Faces.reserve(InOriginalMesh->Indices.size() / 3);
+	// 1. Initialize internal data structures
+	TArray<FSimplifyVertex> vertices;
+	TArray<FSimplifyFace> faces;
 
-    for (const auto& V : InOriginalMesh->Vertices)
-    {
-		Vertices.push_back({ V.Position, FMatrix() });
-    }
+	// Copy vertices
+	vertices.reserve(InOriginalMesh->Vertices.size());
+	for (const auto& v : InOriginalMesh->Vertices)
+	{
+		FSimplifyVertex sv;
+		sv.Position = v.Position;
+		sv.Quadric = FMatrix(); // Initialize to zero matrix
+		sv.bIsActive = true;
+		vertices.push_back(sv);
+	}
 
-    for (size_t i = 0; i < InOriginalMesh->Indices.size(); i += 3)
-    {
-        Faces.push_back({ (int)InOriginalMesh->Indices[i], (int)InOriginalMesh->Indices[i + 1], (int)InOriginalMesh->Indices[i + 2] });
-    }
+	// Copy faces
+	faces.reserve(InOriginalMesh->Indices.size() / 3);
+	for (size_t i = 0; i < InOriginalMesh->Indices.size(); i += 3)
+	{
+		FSimplifyFace sf;
+		sf.V[0] = InOriginalMesh->Indices[i];
+		sf.V[1] = InOriginalMesh->Indices[i + 1];
+		sf.V[2] = InOriginalMesh->Indices[i + 2];
+		sf.bIsActive = true;
+		faces.push_back(sf);
+	}
 
-    // 2. Calculate initial quadrics for each vertex
-    for (const auto& Face : Faces)
-    {
-        FVector P0 = Vertices[Face.V[0]].Position;
-        FVector P1 = Vertices[Face.V[1]].Position;
-        FVector P2 = Vertices[Face.V[2]].Position;
+	// Build adjacency information
+	std::vector<std::unordered_set<int>> adjacency(vertices.size());
+	for (const auto& face : faces)
+	{
+		if (!face.bIsActive) continue;
 
-        FVector Normal = (P1 - P0).Cross(P2 - P0);
-        Normal.Normalize();
+		int v0 = face.V[0], v1 = face.V[1], v2 = face.V[2];
 
-        FMatrix FaceQuadric = QuadricFromPlane(P0, Normal);
+		adjacency[v0].insert(v1); adjacency[v1].insert(v0);
+		adjacency[v1].insert(v2); adjacency[v2].insert(v1);
+		adjacency[v2].insert(v0); adjacency[v0].insert(v2);
+	}
 
-        Vertices[Face.V[0]].Quadric += FaceQuadric;
-        Vertices[Face.V[1]].Quadric += FaceQuadric;
-        Vertices[Face.V[2]].Quadric += FaceQuadric;
-    }
+	// 2. Calculate initial quadrics for each vertex
+	for (const auto& face : faces)
+	{
+		if (!face.bIsActive) continue;
 
-    // 3. Identify all unique edges and calculate collapse cost for each
-	TPriorityQueue<FCollapseCandidate, TArray<FCollapseCandidate>, std::greater<FCollapseCandidate>> EdgeQueue;
-    std::map<std::pair<int, int>, bool> EdgeProcessed;
+		const FVector& p0 = vertices[face.V[0]].Position;
+		const FVector& p1 = vertices[face.V[1]].Position;
+		const FVector& p2 = vertices[face.V[2]].Position;
 
-    for (size_t i = 0; i < Faces.size(); ++i)
-    {
-        auto& Face = Faces[i];
-        for (int j = 0; j < 3; ++j)
-        {
-            int V1Idx = Face.V[j];
-            int V2Idx = Face.V[(j + 1) % 3];
-            if (V1Idx > V2Idx) std::swap(V1Idx, V2Idx);
+		// Calculate face normal
+		FVector edge1 = p1 - p0;
+		FVector edge2 = p2 - p0;
+		FVector normal = edge1.Cross(edge2);
 
-            if (EdgeProcessed.find({V1Idx, V2Idx}) == EdgeProcessed.end())
-            {
-                EdgeProcessed[{V1Idx, V2Idx}] = true;
+		if (normal.Length() < 1e-6f) continue; // Skip degenerate faces
+		normal.Normalize();
 
-                FMatrix Q = Vertices[V1Idx].Quadric + Vertices[V2Idx].Quadric;
+		// Create quadric for this face
+		FMatrix faceQuadric = QuadricFromPlane(p0, normal);
 
-                FVector P1 = Vertices[V1Idx].Position;
-                FVector P2 = Vertices[V2Idx].Position;
-                FVector Pmid = (P1 + P2) * 0.5f;
+		// Add to each vertex's quadric
+		vertices[face.V[0]].Quadric += faceQuadric;
+		vertices[face.V[1]].Quadric += faceQuadric;
+		vertices[face.V[2]].Quadric += faceQuadric;
+	}
 
-                auto CalculateError = [&](const FVector& p, const FMatrix& quadric) -> float {
-                    FVector4 P4(p.X, p.Y, p.Z, 1.0f);
-                    FVector4 Qp = FMatrix::VectorMultiply(P4, quadric);
-                    return P4.Dot3(Qp);
-                };
+	// 3. Create priority queue of edge collapse candidates
+	std::priority_queue<FCollapseCandidate, std::vector<FCollapseCandidate>, std::greater<FCollapseCandidate>> edgeQueue;
 
-                float Cost1 = CalculateError(P1, Q);
-                float Cost2 = CalculateError(P2, Q);
-                float CostMid = CalculateError(Pmid, Q);
+	// Helper to add edge to queue
+	auto addEdgeToQueue = [&](int v1, int v2) {
+		if (v1 == v2) return;
+		if (!vertices[v1].bIsActive || !vertices[v2].bIsActive) return;
 
-                FCollapseCandidate Candidate;
-                Candidate.V1 = V1Idx;
-                Candidate.V2 = V2Idx;
+		// Combined quadric
+		FMatrix combinedQuadric = vertices[v1].Quadric + vertices[v2].Quadric;
 
-                if (Cost1 <= Cost2 && Cost1 <= CostMid)
-                {
-                    Candidate.Cost = Cost1;
-                    Candidate.OptimalPosition = P1;
-                }
-                else if (Cost2 <= CostMid)
-                {
-                    Candidate.Cost = Cost2;
-                    Candidate.OptimalPosition = P2;
-                }
-                else
-                {
-                    Candidate.Cost = CostMid;
-                    Candidate.OptimalPosition = Pmid;
-                }
-                EdgeQueue.push(Candidate);
-            }
-        }
-    }
+		// For simplicity, use midpoint as optimal position
+		FVector midpoint = (vertices[v1].Position + vertices[v2].Position) * 0.5f;
 
-    // 4. Iteratively collapse edges
-    int TargetFaceCount = static_cast<int>(Faces.size() * InTargetRatio);
-    int ActiveFaces = Faces.size();
+		// Calculate error at midpoint
+		float error = CalculateQuadricError(midpoint, combinedQuadric);
 
-    while (ActiveFaces > TargetFaceCount && !EdgeQueue.empty())
-    {
-        FCollapseCandidate C = EdgeQueue.top();
-        EdgeQueue.pop();
+		FCollapseCandidate candidate;
+		candidate.V1 = v1;
+		candidate.V2 = v2;
+		candidate.Cost = error;
+		candidate.OptimalPosition = midpoint;
 
-        if (!Vertices[C.V1].bIsActive || !Vertices[C.V2].bIsActive)
-        {
-            continue; // Stale candidate
-        }
+		edgeQueue.push(candidate);
+		};
 
-        // Collapse V2 into V1
-        FSimplifyVertex& V1 = Vertices[C.V1];
-        FSimplifyVertex& V2 = Vertices[C.V2];
-
-        V1.Position = C.OptimalPosition;
-        V1.Quadric = V1.Quadric + V2.Quadric;
-        V2.bIsActive = false;
-
-        // Update faces that referenced V2 to now reference V1
-        TArray<int> FacesToUpdate;
-        for (size_t i = 0; i < Faces.size(); ++i)
+	// Add all edges to queue
+	for (int i = 0; i < vertices.size(); ++i)
+	{
+		if (!vertices[i].bIsActive) continue;
+		for (int neighbor : adjacency[i])
 		{
-            if (Faces[i].bIsActive && (Faces[i].V[0] == C.V2 || Faces[i].V[1] == C.V2 || Faces[i].V[2] == C.V2))
+			if (i < neighbor) // Avoid duplicate edges
 			{
-                for (int j = 0; j < 3; ++j)
+				addEdgeToQueue(i, neighbor);
+			}
+		}
+	}
+
+	// 4. Perform edge collapses
+	int targetFaceCount = static_cast<int>(faces.size() * InTargetRatio);
+	int activeFaceCount = faces.size();
+
+	while (activeFaceCount > targetFaceCount && !edgeQueue.empty())
+	{
+		FCollapseCandidate candidate = edgeQueue.top();
+		edgeQueue.pop();
+
+		int v1 = candidate.V1;
+		int v2 = candidate.V2;
+
+		// Check if edge is still valid
+		if (!vertices[v1].bIsActive || !vertices[v2].bIsActive) continue;
+		if (adjacency[v1].find(v2) == adjacency[v1].end()) continue;
+
+		// Perform collapse: merge v2 into v1
+		vertices[v1].Position = candidate.OptimalPosition;
+		vertices[v1].Quadric = vertices[v1].Quadric + vertices[v2].Quadric;
+		vertices[v2].bIsActive = false;
+
+		// Update faces: replace v2 with v1
+		for (auto& face : faces)
+		{
+			if (!face.bIsActive) continue;
+
+			bool modified = false;
+			for (int j = 0; j < 3; ++j)
+			{
+				if (face.V[j] == v2)
 				{
-                    if (Faces[i].V[j] == C.V2)
-					{
-                        Faces[i].V[j] = C.V1;
-                    }
-                }
-            }
-        }
+					face.V[j] = v1;
+					modified = true;
+				}
+			}
 
-        // Remove degenerate faces and update costs
-        for (size_t i = 0; i < Faces.size(); ++i)
-        {
-            if (Faces[i].bIsActive)
-            {
-                int V0Idx = Faces[i].V[0];
-                int V1Idx = Faces[i].V[1];
-                int V2Idx = Faces[i].V[2];
+			// Check for degenerate faces after modification
+			if (modified)
+			{
+				if (face.V[0] == face.V[1] || face.V[1] == face.V[2] || face.V[2] == face.V[0])
+				{
+					face.bIsActive = false;
+					activeFaceCount--;
+				}
+			}
+		}
 
-                if (V0Idx == V1Idx || V1Idx == V2Idx || V0Idx == V2Idx)
-                {
-                    Faces[i].bIsActive = false;
-                    ActiveFaces--;
-                }
-            }
-        }
-    }
+		// Update adjacency: move v2's neighbors to v1
+		std::vector<int> v2Neighbors(adjacency[v2].begin(), adjacency[v2].end());
+		for (int neighbor : v2Neighbors)
+		{
+			if (neighbor == v1) continue;
 
-    // 5. Finalize mesh
-    FStaticMesh* SimplifiedMesh = new FStaticMesh();
-    TMap<int, int> OldToNewIndices;
-    int NewIdx = 0;
+			// Remove v2 from neighbor's list
+			adjacency[neighbor].erase(v2);
 
-    for (size_t i = 0; i < Vertices.size(); ++i)
-    {
-        if (Vertices[i].bIsActive)
-        {
-            FNormalVertex v;
-            v.Position = Vertices[i].Position;
-            SimplifiedMesh->Vertices.push_back(v);
-            OldToNewIndices[i] = NewIdx++;
-        }
-    }
+			// Add v1 to neighbor's list and vice versa
+			adjacency[neighbor].insert(v1);
+			adjacency[v1].insert(neighbor);
+		}
 
-    for (const auto& Face : Faces)
-    {
-        if (Face.bIsActive)
-        {
-            SimplifiedMesh->Indices.push_back(OldToNewIndices[Face.V[0]]);
-            SimplifiedMesh->Indices.push_back(OldToNewIndices[Face.V[1]]);
-            SimplifiedMesh->Indices.push_back(OldToNewIndices[Face.V[2]]);
-        }
-    }
+		// Remove v2 from v1's adjacency and clear v2's adjacency
+		adjacency[v1].erase(v2);
+		adjacency[v2].clear();
 
-    // Invalidate old sections and create a new one for the simplified mesh
-    SimplifiedMesh->Sections.clear();
-    if (SimplifiedMesh->Indices.size() > 0)
-    {
-        FMeshSection NewSection;
-        NewSection.MaterialSlot = 0; // Default to the first material
-        NewSection.StartIndex = 0;
-        NewSection.IndexCount = SimplifiedMesh->Indices.size();
-        SimplifiedMesh->Sections.push_back(NewSection);
-    }
+		// Add new edges to queue (v1's updated neighborhood)
+		for (int neighbor : adjacency[v1])
+		{
+			if (!vertices[neighbor].bIsActive) continue;
+			addEdgeToQueue(v1, neighbor);
+		}
+	}
 
-    return SimplifiedMesh;
+	// 5. Build simplified mesh
+	FStaticMesh* simplifiedMesh = new FStaticMesh();
+	std::unordered_map<int, int> oldToNewIndex;
 
-    // For now, return null until implementation is complete
-    return nullptr;
+	// Add active vertices
+	int newVertexIndex = 0;
+	for (int i = 0; i < vertices.size(); ++i)
+	{
+		if (vertices[i].bIsActive)
+		{
+			FNormalVertex newVertex;
+			newVertex.Position = vertices[i].Position;
+			// Normal will be recalculated later if needed
+
+			simplifiedMesh->Vertices.push_back(newVertex);
+			oldToNewIndex[i] = newVertexIndex++;
+		}
+	}
+
+	// Add active faces
+	for (const auto& face : faces)
+	{
+		if (!face.bIsActive) continue;
+
+		// Make sure all vertices are mapped
+		if (oldToNewIndex.find(face.V[0]) != oldToNewIndex.end() &&
+			oldToNewIndex.find(face.V[1]) != oldToNewIndex.end() &&
+			oldToNewIndex.find(face.V[2]) != oldToNewIndex.end())
+		{
+			simplifiedMesh->Indices.push_back(oldToNewIndex[face.V[0]]);
+			simplifiedMesh->Indices.push_back(oldToNewIndex[face.V[1]]);
+			simplifiedMesh->Indices.push_back(oldToNewIndex[face.V[2]]);
+		}
+	}
+
+	// Create mesh section
+	if (!simplifiedMesh->Indices.empty())
+	{
+		FMeshSection section;
+		section.MaterialSlot = 0;
+		section.StartIndex = 0;
+		section.IndexCount = simplifiedMesh->Indices.size();
+		simplifiedMesh->Sections.push_back(section);
+	}
+
+	return simplifiedMesh;
 }

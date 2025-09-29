@@ -96,6 +96,30 @@ void FMatrix::operator*=(const FMatrix& InOtherMatrix)
 	*this = (*this) * InOtherMatrix;
 }
 
+FMatrix FMatrix::operator*(float Scalar) const
+{
+	FMatrix result;
+	for (int i = 0; i < 4; ++i)
+	{
+		for (int j = 0; j < 4; ++j)
+		{
+			result.Data[i][j] = Data[i][j] * Scalar;
+		}
+	}
+	return result;
+}
+
+void FMatrix::operator*=(float Scalar)
+{
+	for (int i = 0; i < 4; ++i)
+	{
+		for (int j = 0; j < 4; ++j)
+		{
+			Data[i][j] *= Scalar;
+		}
+	}
+}
+
 /**
 * @brief 두 행렬합을 진행한 행렬을 반환하는 연산자 함수
 */
