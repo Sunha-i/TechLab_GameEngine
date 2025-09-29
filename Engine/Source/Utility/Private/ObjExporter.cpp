@@ -5,7 +5,7 @@
 #include <fstream>
 #include <filesystem>
 
-bool UObjExporter::ExportMesh(const FStaticMesh* InMesh, const FString& InFilePath)
+bool UObjExporter::ExportMesh(const FStaticMesh* InMesh, const FString& InFilePath, const FString& InMtlName)
 {
 	if (!InMesh || InMesh->Vertices.empty())
 	{
@@ -34,13 +34,10 @@ bool UObjExporter::ExportMesh(const FStaticMesh* InMesh, const FString& InFilePa
 	OutFile << "# Triangles: " << InMesh->Indices.size() / 3 << "\n";
 	OutFile << "\n";
 
-	// Write MTL reference if original mesh has materials
-	if (!InMesh->MaterialInfo.empty())
+	// Write MTL reference if a material name is provided
+	if (!InMtlName.empty())
 	{
-		// Extract filename without extension and add .mtl
-		std::filesystem::path ObjPath(InFilePath);
-		std::string MtlFileName = ObjPath.stem().string() + ".mtl";
-		OutFile << "mtllib " << MtlFileName << "\n\n";
+		OutFile << "mtllib " << InMtlName << "\n\n";
 	}
 
 	// Write vertex data
@@ -70,7 +67,7 @@ bool UObjExporter::ExportLOD(const UStaticMesh* InStaticMesh, int32 InLODIndex, 
 		return false;
 	}
 
-	return ExportMesh(LODMesh, InFilePath);
+	return ExportMesh(LODMesh, InFilePath, "");
 }
 
 int32 UObjExporter::ExportAllLODs(const UStaticMesh* InStaticMesh, const FString& InBasePath)
