@@ -46,7 +46,7 @@ TStatId GetVisitTriangleStatId();
  *---------------------------------*/
 
 // BVH 통계 활성화 매크로
-#define ENABLE_BVH_STATS
+// #define ENABLE_BVH_STATS
 
 /*---------------------------------*/
 
