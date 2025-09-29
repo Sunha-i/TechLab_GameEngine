@@ -196,7 +196,7 @@ void UObjectPicker::PickGizmo(UCamera* InActiveCamera, const FRay& WorldRay, UGi
 	Gizmo.SetGizmoDirection(EGizmoDirection::None);
 }
 
-//개별 primitive와 ray 충돌 검사
+// 개별 primitive와 ray 충돌 검사
 bool UObjectPicker::IsRayPrimitiveCollided(UCamera* InActiveCamera, const FRay& ModelRay, UPrimitiveComponent* Primitive, const FMatrix& ModelMatrix, float* ShortestDistance)
 {
 	// StaticMeshComponent이면 Static Mesh BVH 사용 시도
@@ -215,36 +215,52 @@ bool UObjectPicker::IsRayPrimitiveCollided(UCamera* InActiveCamera, const FRay& 
 
 				// 모델T 컷오프(있으면 front-to-back 가지치기 강화)
 				float CutoffT = std::numeric_limits<float>::infinity();
-				{
-					const FVector4 md(ModelRay.Direction.X, ModelRay.Direction.Y, ModelRay.Direction.Z, 0.f);
-					const FVector4 wd = md * ModelMatrix;
-					const float dirLen = sqrtf(wd.X * wd.X + wd.Y * wd.Y + wd.Z * wd.Z);
-					if (dirLen > 1e-8f && LocalBest < D3D11_FLOAT32_MAX * 0.5f)
-						CutoffT = LocalBest / dirLen;
-				}
+
+				// Compute world-space ray direction once (wd = ModelRay.Direction * ModelMatrix)
+				FVector4 md(ModelRay.Direction.X, ModelRay.Direction.Y, ModelRay.Direction.Z, 0.f);
+				FVector4 wd4 = md * ModelMatrix;
+				const float wdX = wd4.X, wdY = wd4.Y, wdZ = wd4.Z;
+				const float wdLen = sqrtf(wdX * wdX + wdY * wdY + wdZ * wdZ);
+
+				// Compute dot with camera forward once
+				const FVector CameraForward = InActiveCamera->GetForward();
+				const float wdDotCam = wdX * CameraForward.X + wdY * CameraForward.Y + wdZ * CameraForward.Z;
+
+				if (wdLen > 1e-8f && LocalBest < D3D11_FLOAT32_MAX * 0.5f)
+					CutoffT = LocalBest / wdLen;
+
+				// Hoist raw pointers for faster per-triangle fetch
+				const FNormalVertex* VertPtr = Vertices->empty() ? nullptr : Vertices->data();
+				const uint32* IdxPtr = Indices ? Indices->data() : nullptr;
 
 				MBVH->TraverseFrontToBack(ModelRay, CutoffT,
 					[&](int32 TriIndex)
 					{
-						auto fetch = [&](int v)->FVector
-							{
-								if (Indices)
-								{
-									const int32 i = (*Indices)[TriIndex * 3 + v];
-									return (*Vertices)[i].Position;
-								}
-								else
-								{
-									return (*Vertices)[TriIndex * 3 + v].Position;
-								}
-							};
+#ifdef ENABLE_BVH_STATS
+						FScopeCycleCounter Counter(GetVisitTriangleStatId());
+#endif
 
-						const FVector v0 = fetch(0);
-						const FVector v1 = fetch(1);
-						const FVector v2 = fetch(2);
+						// inline fetch without lambda overhead per-vertex
+						FVector v0, v1, v2;
+						if (IdxPtr)
+						{
+							const int32 i0 = IdxPtr[TriIndex * 3 + 0];
+							const int32 i1 = IdxPtr[TriIndex * 3 + 1];
+							const int32 i2 = IdxPtr[TriIndex * 3 + 2];
+							v0 = VertPtr[i0].Position;
+							v1 = VertPtr[i1].Position;
+							v2 = VertPtr[i2].Position;
+						}
+						else
+						{
+							v0 = VertPtr[TriIndex * 3 + 0].Position;
+							v1 = VertPtr[TriIndex * 3 + 1].Position;
+							v2 = VertPtr[TriIndex * 3 + 2].Position;
+						}
 
 						float Dist = LocalBest;
-						if (IsRayTriangleCollided(InActiveCamera, ModelRay, v0, v1, v2, ModelMatrix, &Dist))
+						// Pass precomputed wdLen and wdDotCam to avoid per-hit transforms
+						if (IsRayTriangleCollided(InActiveCamera, ModelRay, v0, v1, v2, wdLen, wdDotCam, &Dist))
 						{
 							if (Dist < LocalBest)
 							{
@@ -270,28 +286,38 @@ bool UObjectPicker::IsRayPrimitiveCollided(UCamera* InActiveCamera, const FRay& 
 	bool bAnyHit = false;
 	const int32 NumTriangles = (NumIndices > 0) ? (NumIndices / 3) : (NumVertices / 3);
 
-	for (int32 TriIndex = 0; TriIndex < NumTriangles; ++TriIndex)
+	// Precompute world direction length & dot with camera forward for fallback
 	{
-		FVector v0, v1, v2;
-		if (Indices)
-		{
-			v0 = (*Vertices)[(*Indices)[TriIndex * 3 + 0]].Position;
-			v1 = (*Vertices)[(*Indices)[TriIndex * 3 + 1]].Position;
-			v2 = (*Vertices)[(*Indices)[TriIndex * 3 + 2]].Position;
-		}
-		else
-		{
-			v0 = (*Vertices)[TriIndex * 3 + 0].Position;
-			v1 = (*Vertices)[TriIndex * 3 + 1].Position;
-			v2 = (*Vertices)[TriIndex * 3 + 2].Position;
-		}
+		FVector4 md(ModelRay.Direction.X, ModelRay.Direction.Y, ModelRay.Direction.Z, 0.f);
+		FVector4 wd4 = md * ModelMatrix;
+		const float wdX = wd4.X, wdY = wd4.Y, wdZ = wd4.Z;
+		const float wdLen = sqrtf(wdX * wdX + wdY * wdY + wdZ * wdZ);
+		const FVector CameraForward = InActiveCamera->GetForward();
+		const float wdDotCam = wdX * CameraForward.X + wdY * CameraForward.Y + wdZ * CameraForward.Z;
 
-		if (IsRayTriangleCollided(InActiveCamera, ModelRay, v0, v1, v2, ModelMatrix, &Distance))
+		for (int32 TriIndex = 0; TriIndex < NumTriangles; ++TriIndex)
 		{
-			bAnyHit = true;
-			if (Distance < *ShortestDistance)
+			FVector v0, v1, v2;
+			if (Indices)
 			{
-				*ShortestDistance = Distance;
+				v0 = (*Vertices)[(*Indices)[TriIndex * 3 + 0]].Position;
+				v1 = (*Vertices)[(*Indices)[TriIndex * 3 + 1]].Position;
+				v2 = (*Vertices)[(*Indices)[TriIndex * 3 + 2]].Position;
+			}
+			else
+			{
+				v0 = (*Vertices)[TriIndex * 3 + 0].Position;
+				v1 = (*Vertices)[TriIndex * 3 + 1].Position;
+				v2 = (*Vertices)[TriIndex * 3 + 2].Position;
+			}
+
+			if (IsRayTriangleCollided(InActiveCamera, ModelRay, v0, v1, v2, wdLen, wdDotCam, &Distance))
+			{
+				bAnyHit = true;
+				if (Distance < *ShortestDistance)
+				{
+					*ShortestDistance = Distance;
+				}
 			}
 		}
 	}
@@ -299,70 +325,45 @@ bool UObjectPicker::IsRayPrimitiveCollided(UCamera* InActiveCamera, const FRay& 
 	return bAnyHit;
 }
 
+// Updated triangle test: no per-hit world matrix multiplications or vector-lengths
 bool UObjectPicker::IsRayTriangleCollided(UCamera* InActiveCamera, const FRay& Ray, const FVector& Vertex1, const FVector& Vertex2, const FVector& Vertex3,
-                           const FMatrix& ModelMatrix, float* Distance)
+	float WorldDirLen, float WorldDirDotCam, float* Distance)
 {
-	FVector CameraForward = InActiveCamera->GetForward(); //카메라 정보 필요
-	float NearZ = InActiveCamera->GetNearZ();
-	float FarZ = InActiveCamera->GetFarZ();
-	FMatrix ModelTransform; //Primitive로부터 얻어내야함.(카메라가 처리하는게 나을듯)
-
-
-	//삼각형 내의 점은 E1*V + E2*U + Vertex1.Position으로 표현 가능( 0<= U + V <=1,  Y>=0, V>=0 )
-	//Ray.Direction * T + Ray.Origin = E1*V + E2*U + Vertex1.Position을 만족하는 T U V값을 구해야 함.
-	//[E1 E2 RayDirection][V U T] = [RayOrigin-Vertex1.Position]에서 cramer's rule을 이용해서 T U V값을 구하고
-	//U V값이 저 위의 조건을 만족하고 T값이 카메라의 near값 이상이어야 함.
-	FVector RayDirection{Ray.Direction.X, Ray.Direction.Y, Ray.Direction.Z};
-	FVector RayOrigin{Ray.Origin.X, Ray.Origin.Y, Ray.Origin.Z};
+	// Early locals in model space
+	FVector RayDirection{ Ray.Direction.X, Ray.Direction.Y, Ray.Direction.Z };
+	FVector RayOrigin{ Ray.Origin.X, Ray.Origin.Y, Ray.Origin.Z };
 	FVector E1 = Vertex2 - Vertex1;
 	FVector E2 = Vertex3 - Vertex1;
-	FVector Result = (RayOrigin - Vertex1); //[E1 E2 -RayDirection]x = [RayOrigin - Vertex1.Position] 의 result임.
-
+	FVector Result = (RayOrigin - Vertex1);
 
 	FVector CrossE2Ray = E2.Cross(RayDirection);
 	FVector CrossE1Result = E1.Cross(Result);
 
 	float Determinant = E1.Dot(CrossE2Ray);
 
-	float NoInverse = 0.0001f; //0.0001이하면 determinant가 0이라고 판단=>역행렬 존재 X
-	if (abs(Determinant) <= NoInverse)
-	{
-		return false;
-	}
+	const float NoInverse = 0.0001f;
+	if (abs(Determinant) <= NoInverse) return false;
 
 	// Back-face culling
-	// - Det >= 0 이면 뒷면(법선이 레이와 같은 방향)
-	if (Determinant >= 0.0f)
-	{
-		return false;
-	}
+	if (Determinant >= 0.0f) return false;
 
-	float V = Result.Dot(CrossE2Ray) / Determinant; //cramer's rule로 해를 구했음. 이게 0미만 1초과면 충돌하지 않음.
-
-	if (V < 0 || V > 1)
-	{
-		return false;
-	}
+	float V = Result.Dot(CrossE2Ray) / Determinant;
+	if (V < 0 || V > 1) return false;
 
 	float U = RayDirection.Dot(CrossE1Result) / Determinant;
-	if (U < 0 || U + V > 1)
-	{
-		return false;
-	}
+	if (U < 0 || U + V > 1) return false;
 
 	float T = E2.Dot(CrossE1Result) / Determinant;
 
-	FVector HitPoint = RayOrigin + RayDirection * T; //모델 좌표계에서의 충돌점
-	FVector4 HitPoint4{HitPoint.X, HitPoint.Y, HitPoint.Z, 1};
-	//이제 이것을 월드 좌표계로 변환해서 view Frustum안에 들어가는지 판단할 것임.(near, far plane만 테스트하면 됨)
-
-	FVector4 HitPointWorld = HitPoint4 * ModelMatrix;
-	FVector4 RayOriginWorld = Ray.Origin * ModelMatrix;
-
-	FVector4 DistanceVec = HitPointWorld - RayOriginWorld;
-	if (DistanceVec.Dot3(CameraForward) >= NearZ && DistanceVec.Dot3(CameraForward) <= FarZ)
+	// Use precomputed world direction info to test view frustum (near/far) and compute world distance
+	// projection along camera forward = T * (wd dot cameraForward)
+	const float projAlongCamera = T * WorldDirDotCam;
+	const float NearZ = InActiveCamera->GetNearZ();
+	const float FarZ = InActiveCamera->GetFarZ();
+	if (projAlongCamera >= NearZ && projAlongCamera <= FarZ)
 	{
-		*Distance = DistanceVec.Length();
+		// World-space distance from ray origin to hit = T * worldDirLen
+		*Distance = T * WorldDirLen;
 		return true;
 	}
 	return false;

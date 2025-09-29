@@ -10,8 +10,58 @@ public:
 	void Build(const TArray<FNormalVertex>& Vertices, const TArray<uint32>* Indices);
 
 	// front-to-back 순회. cutoffT는 모델T 컷(없으면 +inf). 방문 콜백은 (triIndex)->void
-	void TraverseFrontToBack(const FRay& ModelRay, float CutoffT,
-		const std::function<void(int32 /*TriIndex*/)>& VisitTriangle) const;
+	template<typename TVisitor>
+	inline void TraverseFrontToBack(const FRay& ModelRay, float CutoffT, TVisitor&& VisitTriangle) const
+	{
+#ifdef ENABLE_BVH_STATS
+		FScopeCycleCounter Counter(GetStaticMeshBVHTraverseStatId());
+#endif
+
+		if (Nodes.empty()) return;
+
+		const FRayCached RC = CacheRay(ModelRay);
+
+		struct FEntry { int32 Index; float TMin; };
+		FEntry stack[256];
+		int sp = 0;
+
+		float rootTMin = 0, rootTMax = 0;
+		if (!RayIntersectsAABB(RC, Nodes[0].Bounds, rootTMin, rootTMax)) return;
+		stack[sp++] = { 0, rootTMin };
+
+		const float cutoff = CutoffT > 0.f ? CutoffT : std::numeric_limits<float>::infinity();
+
+		while (sp > 0)
+		{
+			const FEntry e = stack[--sp];
+			if (e.TMin > cutoff) continue;
+
+			const FNode& n = Nodes[e.Index];
+			if (n.IsLeaf())
+			{
+				for (int32 i = 0; i < n.Count; ++i)
+				{
+					const int32 tri = TriRefs[n.Start + i].Index;
+					VisitTriangle(tri);
+				}
+			}
+			else
+			{
+				float lT0 = 0, lT1 = 0, rT0 = 0, rT1 = 0;
+				const bool hitL = (n.Left >= 0) && RayIntersectsAABB(RC, Nodes[n.Left].Bounds, lT0, lT1) && lT0 <= cutoff;
+				const bool hitR = (n.Right >= 0) && RayIntersectsAABB(RC, Nodes[n.Right].Bounds, rT0, rT1) && rT0 <= cutoff;
+
+				if (hitL && hitR)
+				{
+					// push farther first so nearer is popped/processed next
+					if (lT0 < rT0) { stack[sp++] = { n.Right, rT0 }; stack[sp++] = { n.Left, lT0 }; }
+					else { stack[sp++] = { n.Left, lT0 };  stack[sp++] = { n.Right, rT0 }; }
+				}
+				else if (hitL) { stack[sp++] = { n.Left,  lT0 }; }
+				else if (hitR) { stack[sp++] = { n.Right, rT0 }; }
+			}
+		}
+	}
 
 	bool IsBuilt() const { return !Nodes.empty(); }
 	void Clear();

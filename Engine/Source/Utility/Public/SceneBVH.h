@@ -35,7 +35,9 @@ public:
 		UPrimitiveComponent*& OutHit,
 		TVisitor&& PreciseTest) const
 	{
+#ifdef ENABLE_BVH_STATS
 		FScopeCycleCounter Counter(GetSceneBVHTraverseStatId());
+#endif
 
 		OutHit = nullptr;
 		if (Nodes.empty()) return false;

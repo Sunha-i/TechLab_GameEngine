@@ -174,6 +174,11 @@ void UStatOverlay::RenderBVH()
 	const uint32 StaticMeshBVHTraverseStatIdCount = FThreadStats::GetCount(StaticMeshBVHTraverseStatId);
 	const double StaticMeshBVHTraverseStatIdAvgMs = FThreadStats::GetAverageMilliseconds(StaticMeshBVHTraverseStatId);
 
+	const TStatId VistTriangleStatId = GetVisitTriangleStatId();
+
+	const uint32 VisitTriangleCount = FThreadStats::GetCount(VistTriangleStatId);
+	const double VisitTriangleAvgMs = FThreadStats::GetAverageMilliseconds(VistTriangleStatId);
+
 	float OffsetY = 0.0f;
 	if (IsStatEnabled(EStatType::FPS)) OffsetY += 20.0f;
 	if (IsStatEnabled(EStatType::Memory)) OffsetY += 20.0f;
@@ -181,10 +186,11 @@ void UStatOverlay::RenderBVH()
 
 	char buf[256];
 	sprintf_s(buf, sizeof(buf),
-		"Scene BVH Traverse %.3f ms (avg %.3f ms), Pick Primitive Count %u (%.3f ms avg), Static Mesh BVH Traverse (avg %.3f ms)",
+		"Scene BVH Traverse %.3f ms (avg %.3f ms), Pick Primitive Count %u (%.3f ms avg), Static Mesh BVH Traverse (avg %.3f ms), Visit Triangle Count %u (%.3f ms avg)",
 		SceneBVHTraverseStatIdLastMs, SceneBVHTraverseStatIdAvgMs,
 		PickPrimitiveCount, PickPrimitiveAvgMs,
-		StaticMeshBVHTraverseStatIdAvgMs);
+		StaticMeshBVHTraverseStatIdAvgMs,
+		VisitTriangleCount, VisitTriangleAvgMs);
 	RenderText(buf, OverlayX, OverlayY + OffsetY, 0.5f, 0.75f, 1.0f);
 }
 

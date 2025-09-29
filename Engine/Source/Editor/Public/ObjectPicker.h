@@ -20,7 +20,10 @@ public:
 
 private:
 	bool IsRayPrimitiveCollided(UCamera* InActiveCamera, const FRay& ModelRay, UPrimitiveComponent* Primitive, const FMatrix& ModelMatrix, float* ShortestDistance);
+	// Updated: pass precomputed per-primitive world direction length and worldDir dot camera forward.
+	bool IsRayTriangleCollided(UCamera* InActiveCamera, const FRay& Ray, const FVector& Vertex1, const FVector& Vertex2, const FVector& Vertex3, float WorldDirLen, float WorldDirDotCam, float* Distance);
+
 	FRay GetModelRay(const FRay& Ray, UPrimitiveComponent* Primitive);
 	bool IsRayTriangleCollided(UCamera* InActiveCamera, const FRay& Ray, const FVector& Vertex1, const FVector& Vertex2, const FVector& Vertex3,
-		const FMatrix& ModelMatrix, float* Distance);
+		const FMatrix& ModelMatrix, float* Distance) = delete; // avoid old overload
 };
