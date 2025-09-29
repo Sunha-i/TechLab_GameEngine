@@ -1,6 +1,6 @@
 #include "pch.h"
 #include "Render/Renderer/Public/Renderer.h"
-#include "Render/Renderer/Public/SimpleCommandBuffer.h"
+// CommandBuffer 제거됨 - 직접 렌더링으로 변경
 #include <chrono>
 #include "Render/Renderer/Public/Pipeline.h"
 #include "Render/FontRenderer/Public/FontRenderer.h"
@@ -35,12 +35,7 @@ void URenderer::Init(HWND InWindowHandle)
 	Pipeline = new UPipeline(GetDeviceContext());
 	ViewportClient = new FViewport();
 	
-	// CommandBuffer 초기화
-	CommandBuffer = new USimpleCommandBuffer();
-	CommandBuffer->Initialize(GetDeviceContext());
-	
-	// 5만개 오브젝트 환경에서 성능 테스트를 위해 CommandBuffer 활성화
-	/*CommandBuffer->SetEnabled(true);*/
+	// CommandBuffer 제거됨 - 직접 렌더링 모드로 동작
 
 	// 래스터라이저 상태 생성
 	CreateRasterizerState();
@@ -73,8 +68,7 @@ void URenderer::Release()
 	ReleaseDepthStencilState();
 	ReleaseRasterizerState();
 
-	// CommandBuffer 해제
-	SafeDelete(CommandBuffer);
+	// CommandBuffer 제거됨
 
 	SafeDelete(ViewportClient);
 
@@ -418,13 +412,9 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 	// Get view mode from editor
     const EViewModeIndex ViewMode = ULevelManager::GetInstance().GetEditor()->GetViewMode();
 
-	// CommandBuffer 프레임 시작
-	if (CommandBuffer)
-	{
-		CommandBuffer->BeginFrame();
-	}
+	// 직접 렌더링 모드 (CommandBuffer 제거됨)
 	
-	// 렌더링 콜백 함수 - CommandBuffer 사용
+	// 렌더링 콜백 함수 - 직접 렌더링 모드
 	auto RenderCallback = [&renderedPrimitiveCount, ViewMode, this, InCurrentCamera](UPrimitiveComponent* primitive, const void* context) -> void
 	{
 		if (!primitive) return;
@@ -458,31 +448,15 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 
 		ID3D11RasterizerState* LoadedRasterizerState = GetRasterizerState(RenderState);
 
-		// CommandBuffer에 렌더링 명령 추가 (즉시 렌더링 대신 배치 처리)
-		if (CommandBuffer)
+		// 직접 렌더링 (최적화된 성능)
+		switch (primitive->GetPrimitiveType())
 		{
-			switch (primitive->GetPrimitiveType())
-			{
-			case EPrimitiveType::StaticMesh:
-				CommandBuffer->AddStaticMeshCommand(Cast<UStaticMeshComponent>(primitive), LoadedRasterizerState);
-				break;
-			default:
-				CommandBuffer->AddPrimitiveCommand(primitive, LoadedRasterizerState);
-				break;
-			}
-		}
-		else
-		{
-			// Fallback: 즉시 렌더링
-			switch (primitive->GetPrimitiveType())
-			{
-			case EPrimitiveType::StaticMesh:
-				RenderStaticMesh(Cast<UStaticMeshComponent>(primitive), LoadedRasterizerState);
-				break;
-			default:
-				RenderPrimitiveDefault(primitive, LoadedRasterizerState);
-				break;
-			}
+		case EPrimitiveType::StaticMesh:
+			RenderStaticMesh(Cast<UStaticMeshComponent>(primitive), LoadedRasterizerState);
+			break;
+		default:
+			RenderPrimitiveDefault(primitive, LoadedRasterizerState);
+			break;
 		}
 	};
 
@@ -574,13 +548,7 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
         UE_LOG("==============================================");
     }
 
-	// CommandBuffer에 기록된 모든 명령 실행 (성능 향상의 핀심!)
-	if (CommandBuffer)
-	{
-		CommandBuffer->ExecuteCommands();
-	}
-	
-	// 렌더링 완료 - CommandBuffer가 모든 작업을 배치로 처리했음
+	// 직접 렌더링 완료 - 모든 객체가 즉시 렌더링되었음
 
 	// 람다 기반 렌더링이 이미 수행됨 - 기존 루프는 더 이상 필요하지 않음
 	/*
@@ -2613,25 +2581,7 @@ void URenderer::ReleaseCachedHZB() const
 	CachedStagingHeight = 0;
 }
 
-/**
- * @brief CommandBuffer 활성화/비활성화 설정
- */
-void URenderer::EnableCommandBuffer(bool bEnabled) const
-{
-	if (CommandBuffer)
-	{
-		CommandBuffer->SetEnabled(bEnabled);
-		UE_LOG("CommandBuffer %s", bEnabled ? "Enabled" : "Disabled");
-	}
-}
-
-/**
- * @brief CommandBuffer 활성화 상태 확인
- */
-bool URenderer::IsCommandBufferEnabled() const
-{
-	return CommandBuffer ? CommandBuffer->IsEnabled() : false;
-}
+// CommandBuffer 관련 메소드들 제거됨 - 직접 렌더링 모드로 변경
 
 __forceinline void URenderer::UpdateLODFast(UStaticMeshComponent* MeshComp, const FVector& CameraPos) const
 {
