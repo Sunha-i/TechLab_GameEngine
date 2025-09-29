@@ -1,6 +1,5 @@
 #include "pch.h"
 #include "Render/Renderer/Public/Renderer.h"
-#include "Render/Renderer/Public/SimpleCommandBuffer.h"
 #include <chrono>
 #include "Render/Renderer/Public/Pipeline.h"
 #include "Render/FontRenderer/Public/FontRenderer.h"
@@ -35,12 +34,6 @@ void URenderer::Init(HWND InWindowHandle)
 	Pipeline = new UPipeline(GetDeviceContext());
 	ViewportClient = new FViewport();
 	
-	// CommandBuffer 초기화
-	CommandBuffer = new USimpleCommandBuffer();
-	CommandBuffer->Initialize(GetDeviceContext());
-	
-	// 5만개 오브젝트 환경에서 성능 테스트를 위해 CommandBuffer 활성화
-	/*CommandBuffer->SetEnabled(true);*/
 
 	// 래스터라이저 상태 생성
 	CreateRasterizerState();
@@ -72,9 +65,6 @@ void URenderer::Release()
 	ReleaseComputeShader();
 	ReleaseDepthStencilState();
 	ReleaseRasterizerState();
-
-	// CommandBuffer 해제
-	SafeDelete(CommandBuffer);
 
 	SafeDelete(ViewportClient);
 
@@ -580,40 +570,7 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 		UE_LOG("LOD0: %u, LOD1: %u, LOD2: %u", lodCounts[0], lodCounts[1], lodCounts[2]);
         UE_LOG("==============================================");
     }
-
-	// CommandBuffer에 기록된 모든 명령 실행 (성능 향상의 핀심!)
-	if (CommandBuffer)
-	{
-		CommandBuffer->ExecuteCommands();
-	}
 	
-	// 렌더링 완료 - CommandBuffer가 모든 작업을 배치로 처리했음
-
-	// 람다 기반 렌더링이 이미 수행됨 - 기존 루프는 더 이상 필요하지 않음
-	/*
-	for (auto& PrimitiveComponent : VisiblePrimitives)
-	{
-		if (!PrimitiveComponent || !PrimitiveComponent->IsVisible()) continue;
-
-		FRenderState RenderState = PrimitiveComponent->GetRenderState();
-		if (ViewMode == EViewModeIndex::VMI_Wireframe)
-		{
-			RenderState.CullMode = ECullMode::None;
-			RenderState.FillMode = EFillMode::WireFrame;
-		}
-		ID3D11RasterizerState* LoadedRasterizerState = GetRasterizerState(RenderState);
-
-        switch (PrimitiveComponent->GetPrimitiveType())
-        {
-            case EPrimitiveType::StaticMesh:
-                RenderStaticMesh(Cast<UStaticMeshComponent>(PrimitiveComponent), LoadedRasterizerState);
-                break;
-            default:
-                RenderPrimitiveDefault(PrimitiveComponent, LoadedRasterizerState);
-                break;
-        }
-    }
-	*/
 }
 
 /**
@@ -2618,26 +2575,6 @@ void URenderer::ReleaseCachedHZB() const
 	}
 	CachedStagingWidth = 0;
 	CachedStagingHeight = 0;
-}
-
-/**
- * @brief CommandBuffer 활성화/비활성화 설정
- */
-void URenderer::EnableCommandBuffer(bool bEnabled) const
-{
-	if (CommandBuffer)
-	{
-		CommandBuffer->SetEnabled(bEnabled);
-		UE_LOG("CommandBuffer %s", bEnabled ? "Enabled" : "Disabled");
-	}
-}
-
-/**
- * @brief CommandBuffer 활성화 상태 확인
- */
-bool URenderer::IsCommandBufferEnabled() const
-{
-	return CommandBuffer ? CommandBuffer->IsEnabled() : false;
 }
 
 __forceinline void URenderer::UpdateLODFast(UStaticMeshComponent* MeshComp, const FVector& CameraPos) const

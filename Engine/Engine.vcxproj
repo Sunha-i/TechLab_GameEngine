@@ -337,7 +337,6 @@
     <ClInclude Include="Source\Render\Renderer\Public\DeviceResources.h" />
     <ClInclude Include="Source\Render\Renderer\Public\Pipeline.h" />
     <ClInclude Include="Source\Render\Renderer\Public\Renderer.h" />
-    <ClInclude Include="Source\Render\Renderer\Public\SimpleCommandBuffer.h" />
     <ClInclude Include="Source\Render\Spatial\Public\Frustum.h">
       <DeploymentContent>false</DeploymentContent>
     </ClInclude>
@@ -487,7 +486,6 @@
     <ClCompile Include="Source\Render\Renderer\Private\DeviceResources.cpp" />
     <ClCompile Include="Source\Render\Renderer\Private\Pipeline.cpp" />
     <ClCompile Include="Source\Render\Renderer\Private\Renderer.cpp" />
-    <ClCompile Include="Source\Render\Renderer\Private\SimpleCommandBuffer.cpp" />
     <ClCompile Include="Source\Render\FontRenderer\Private\FontRenderer.cpp" />
     <ClCompile Include="Source\Render\Spatial\Private\Frustum.cpp">
       <DeploymentContent>false</DeploymentContent>
