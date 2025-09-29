@@ -386,6 +386,9 @@
     <ClCompile Include="Source\Render\Spatial\Private\Octree.cpp">
       <Filter>Source\Render\Spatial\Private</Filter>
     </ClCompile>
+    <ClCompile Include="Source\Utility\Private\StaticMeshSerializer.cpp">
+      <Filter>Source\Core\Private</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
@@ -808,6 +811,9 @@
     </ClInclude>
     <ClInclude Include="Source\Render\Spatial\Public\Octree.h">
       <Filter>Source\Render\Spatial\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="Source\Utility\Public\StaticMeshSerializer.h">
+      <Filter>Source\Core\Public</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>

@@ -175,7 +175,6 @@ public:
 
 	void SetIsResizing(bool isResizing) { bIsResizing = isResizing; }
 
-
 private:
 	mutable struct FLODStats
 	{

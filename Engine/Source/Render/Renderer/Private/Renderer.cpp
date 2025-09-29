@@ -34,7 +34,6 @@ void URenderer::Init(HWND InWindowHandle)
 	Pipeline = new UPipeline(GetDeviceContext());
 	ViewportClient = new FViewport();
 	
-	// 렌더링 모드로 동작
 
 	// 래스터라이저 상태 생성
 	CreateRasterizerState();
@@ -66,7 +65,6 @@ void URenderer::Release()
 	ReleaseComputeShader();
 	ReleaseDepthStencilState();
 	ReleaseRasterizerState();
-
 
 	SafeDelete(ViewportClient);
 
@@ -380,6 +378,8 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 	uint32 totalStaticPrimitives = CurrentLevel->GetStaticOctree().GetObjectCount();
 	uint32 totalDynamicPrimitives = CurrentLevel->GetDynamicPrimitives().size();
 	OcclusionStats.TotalPrimitives = totalStaticPrimitives + totalDynamicPrimitives;
+    uint32 lodCounts[3] = { 0 };
+
 
 	// Frustum Culling Test
 	FFrustum ViewFrustum = InCurrentCamera->GetViewFrustum();
@@ -410,10 +410,8 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 	// Get view mode from editor
     const EViewModeIndex ViewMode = ULevelManager::GetInstance().GetEditor()->GetViewMode();
 
-	// 직접 렌더링 모드 (CommandBuffer 제거됨)
-	
-	// 렌더링 콜백 함수 - 직접 렌더링 모드
-	auto RenderCallback = [&renderedPrimitiveCount, ViewMode, this, InCurrentCamera](UPrimitiveComponent* primitive, const void* context) -> void
+	// 렌더링 콜백 함수
+	auto RenderCallback = [&renderedPrimitiveCount, &lodCounts, &InCurrentCamera, ViewMode, this](UPrimitiveComponent* primitive, const void* context) -> void
 	{
 		if (!primitive) return;
 		if (!primitive->IsVisible())
@@ -422,8 +420,9 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 			return;
 		}
 
-		// LOD 업데이트 추가 (StaticMesh인 경우에만)
-		if (primitive->GetPrimitiveType() == EPrimitiveType::StaticMesh)
+		// LOD 업데이트 추가 (StaticMesh인 경우에만, 3프레임마다)
+		static int lodFrameCounter = 0;
+		if (primitive->GetPrimitiveType() == EPrimitiveType::StaticMesh && (++lodFrameCounter % 6) == 0)
 		{
 			UStaticMeshComponent* MeshComp = Cast<UStaticMeshComponent>(primitive);
 			if (MeshComp)
@@ -446,12 +445,44 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 
 		ID3D11RasterizerState* LoadedRasterizerState = GetRasterizerState(RenderState);
 
-		// 직접 렌더링 (최적화된 성능)
 		switch (primitive->GetPrimitiveType())
 		{
 		case EPrimitiveType::StaticMesh:
-			RenderStaticMesh(Cast<UStaticMeshComponent>(primitive), LoadedRasterizerState);
+        {
+            UStaticMeshComponent* MeshComponent = Cast<UStaticMeshComponent>(primitive);
+            if (MeshComponent)
+            {
+                UStaticMeshComponent* MeshComponent = Cast<UStaticMeshComponent>(primitive);
+                if (MeshComponent)
+                {
+					// LOD는 이미 UpdateLODFast()에서 계산되었으므로 중복 계산 제거
+					int32 LodIndex = MeshComponent->GetCurrentLODIndex();
+
+					/*FVector Min, Max;
+					MeshComponent->GetWorldAABB(Min, Max);
+					FVector CompLocation = (Min + Max) * 0.5f;
+					FVector CamerLocation = InCurrentCamera->GetLocation();
+					float DistSq = (CamerLocation - CompLocation).LengthSquared();
+
+				const TArray<float>& LodDistanceSq = MeshComponent->GetLODDistancesSquared();
+				int32 LodIndex = 0;
+				for (int32 i = LodDistanceSq.size() - 1; i >= 0; i--)
+				{
+					if (DistSq >= LodDistanceSq[i])
+					{
+						LodIndex = i;
+						break;
+					}
+					MeshComponent->SetCurrentLODIndex(LodIndex);*/
+                    if (LodIndex >= 0 && LodIndex < 3)
+                    {
+                        lodCounts[LodIndex]++;
+                    }
+                }
+            }
+			RenderStaticMesh(MeshComponent, LoadedRasterizerState);
 			break;
+        }
 		default:
 			RenderPrimitiveDefault(primitive, LoadedRasterizerState);
 			break;
@@ -543,36 +574,10 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
             OcclusionStats.TotalPrimitives - OcclusionStats.RenderedPrimitives,
             totalCullingRate);
         UE_LOG("Culling Time: %.2fms", OcclusionStats.OcclusionCullingTimeMs);
+		UE_LOG("LOD0: %u, LOD1: %u, LOD2: %u", lodCounts[0], lodCounts[1], lodCounts[2]);
         UE_LOG("==============================================");
     }
-
-	// 직접 렌더링 완료 - 모든 객체가 즉시 렌더링되었음
-
-	// 람다 기반 렌더링이 이미 수행됨 - 기존 루프는 더 이상 필요하지 않음
-	/*
-	for (auto& PrimitiveComponent : VisiblePrimitives)
-	{
-		if (!PrimitiveComponent || !PrimitiveComponent->IsVisible()) continue;
-
-		FRenderState RenderState = PrimitiveComponent->GetRenderState();
-		if (ViewMode == EViewModeIndex::VMI_Wireframe)
-		{
-			RenderState.CullMode = ECullMode::None;
-			RenderState.FillMode = EFillMode::WireFrame;
-		}
-		ID3D11RasterizerState* LoadedRasterizerState = GetRasterizerState(RenderState);
-
-        switch (PrimitiveComponent->GetPrimitiveType())
-        {
-            case EPrimitiveType::StaticMesh:
-                RenderStaticMesh(Cast<UStaticMeshComponent>(PrimitiveComponent), LoadedRasterizerState);
-                break;
-            default:
-                RenderPrimitiveDefault(PrimitiveComponent, LoadedRasterizerState);
-                break;
-        }
-    }
-	*/
+	
 }
 
 /**
@@ -2578,8 +2583,6 @@ void URenderer::ReleaseCachedHZB() const
 	CachedStagingWidth = 0;
 	CachedStagingHeight = 0;
 }
-
-// 렌더링 모드로 변경
 
 __forceinline void URenderer::UpdateLODFast(UStaticMeshComponent* MeshComp, const FVector& CameraPos) const
 {

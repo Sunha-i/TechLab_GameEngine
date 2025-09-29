@@ -387,6 +387,7 @@
     <ClInclude Include="Source\Utility\Public\SceneBVH.h" />
     <ClInclude Include="Source\Utility\Public\FileDialog.h" />
     <ClInclude Include="Source\Utility\Public\ScopeCycleCounter.h" />
+    <ClInclude Include="Source\Utility\Public\StaticMeshSerializer.h" />
     <ClInclude Include="Source\Utility\Public\ThreadStats.h" />
     <ClInclude Include="Source\Utility\Public\UELogParser.h" />
   </ItemGroup>
@@ -535,6 +536,7 @@
     <ClCompile Include="Source\Utility\Private\SceneBVH.cpp" />
     <ClCompile Include="Source\Utility\Private\FileDialog.cpp" />
     <ClCompile Include="Source\Utility\Private\ScopeCycleCounter.cpp" />
+    <ClCompile Include="Source\Utility\Private\StaticMeshSerializer.cpp" />
     <ClCompile Include="Source\Utility\Private\ThreadStats.cpp" />
     <ClCompile Include="Source\Utility\Private\UELogParser.cpp" />
   </ItemGroup>

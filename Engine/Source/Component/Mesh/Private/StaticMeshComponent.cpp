@@ -22,8 +22,8 @@ UStaticMeshComponent::UStaticMeshComponent()
 
 	// Set default LOD distances (squared) - Lowered for testing
 	LODDistancesSquared.push_back(0.0f);      // LOD 0
-	LODDistancesSquared.push_back(50.0f * 50.0f); // LOD 1 starts at 100 units
-	LODDistancesSquared.push_back(100.0f * 100.0f); // LOD 2 starts at 500 units
+	LODDistancesSquared.push_back(5.0f * 5.0f); // LOD 1 starts at 100 units
+	LODDistancesSquared.push_back(10.0f * 10.0f); // LOD 2 starts at 500 units
 
 	FName DefaultObjPath = "Data/Cube/Cube.obj";
 	SetStaticMesh(DefaultObjPath);
