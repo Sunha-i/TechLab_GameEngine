@@ -420,8 +420,9 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 			return;
 		}
 
-		// LOD 업데이트 추가 (StaticMesh인 경우에만)
-		if (primitive->GetPrimitiveType() == EPrimitiveType::StaticMesh)
+		// LOD 업데이트 추가 (StaticMesh인 경우에만, 3프레임마다)
+		static int lodFrameCounter = 0;
+		if (primitive->GetPrimitiveType() == EPrimitiveType::StaticMesh && (++lodFrameCounter % 6) == 0)
 		{
 			UStaticMeshComponent* MeshComp = Cast<UStaticMeshComponent>(primitive);
 			if (MeshComp)
@@ -451,7 +452,10 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
                 UStaticMeshComponent* MeshComponent = Cast<UStaticMeshComponent>(primitive);
                 if (MeshComponent)
                 {
-					FVector Min, Max;
+					// LOD는 이미 UpdateLODFast()에서 계산되었으므로 중복 계산 제거
+					int32 LodIndex = MeshComponent->GetCurrentLODIndex();
+
+					/*FVector Min, Max;
 					MeshComponent->GetWorldAABB(Min, Max);
 					FVector CompLocation = (Min + Max) * 0.5f;
 					FVector CamerLocation = InCurrentCamera->GetLocation();
@@ -467,7 +471,7 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 							break;
 						}
 					}
-					MeshComponent->SetCurrentLODIndex(LodIndex);
+					MeshComponent->SetCurrentLODIndex(LodIndex);*/
                     if (LodIndex >= 0 && LodIndex < 3)
                     {
                         lodCounts[LodIndex]++;
