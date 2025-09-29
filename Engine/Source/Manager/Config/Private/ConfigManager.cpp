@@ -11,8 +11,8 @@ IMPLEMENT_SINGLETON_CLASS_BASE(UConfigManager)
 UConfigManager::UConfigManager()
 	: EditorIniFileName("editor.ini")
 	, bLODEnabled(true)
-	, LODDistance0(25.0f)
-	, LODDistance1(40.0f)
+	, LODDistance0(10.0f)
+	, LODDistance1(80.0f)
 {
 	LoadEditorSetting();
 }

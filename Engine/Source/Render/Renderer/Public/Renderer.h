@@ -190,8 +190,8 @@ private:
 
 	// LOD Config Settings
 	bool bLODEnabled = true;
-	float LODDistanceSquared0 = 625.0f;   // 25^2 = 625
-	float LODDistanceSquared1 = 1600.0f;  // 40^2 = 1600
+	float LODDistanceSquared0 = 100.0f;   // 10^2 = 100
+	float LODDistanceSquared1 = 6400.0f;  // 80^2 = 6400
 	// 카메라 위치 캐싱 (성능 최적화)
 	mutable FVector LastFrameCameraPos;
 

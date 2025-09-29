@@ -2635,8 +2635,8 @@ void URenderer::LoadLODSettings()
 	bLODEnabled = ConfigManager.GetConfigValueBool("LODEnabled", true);
 
 	// LOD 거리 설정 (일반 거리 값을 제곱해서 저장)
-	float LODDistance0 = ConfigManager.GetConfigValueFloat("LODDistance0", 25.0f);
-	float LODDistance1 = ConfigManager.GetConfigValueFloat("LODDistance1", 40.0f);
+	float LODDistance0 = ConfigManager.GetConfigValueFloat("LODDistance0", 10.0f);
+	float LODDistance1 = ConfigManager.GetConfigValueFloat("LODDistance1", 80.0f);
 
 	LODDistanceSquared0 = LODDistance0 * LODDistance0;
 	LODDistanceSquared1 = LODDistance1 * LODDistance1;
