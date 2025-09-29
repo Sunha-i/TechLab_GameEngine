@@ -1,207 +1,128 @@
+# ✦ WEEK 05: 엔진 최적화 기법 분석
 
-# ✦ WEEK 04: 엔진 개발 기술 문서
+## 1. 개요
 
-이번 4주차 개발 과정에서는 **외부 3D 모델링 데이터를 엔진에 통합**하고, 이를 효율적으로 렌더링하며, 사용자 편의성을 높이는 에디터 기능을 구현하는 데 중점을 두었습니다.  
-핵심 목표는 **Wavefront OBJ 파일을 엔진의 자체 형식으로 변환하는 데이터 파이프라인을 구축**하고, **StaticMesh를 씬에 배치하여 렌더링**하는 것이었습니다.  
-또한, **다중 뷰포트와 개선된 에디터 UI**를 통해 작업 효율성을 극대화하고자 했습니다.  
+이번 주차에서는 다양한 최적화 기법을 구현하고 이해하는 것을 목표로 합니다. 주요 키워드는 **Frustum Culling**, **Occlusion Culling**, **Scene Graph**, **SIMD**, 공간 분할(**BVH**, **Octree**), **LOD**, **RAII**, **Performance Profiling**, 렌더링 최적화(**Sorting**, **Draw Call**, **Render State**)입니다.
 
-본 문서는 이번 주에 구현된 주요 기능들을 **Editor & Rendering**과 **Engine Core** 두 가지 주제로 나누어, 각 기능의 구현 목표, 설계 방식, 그리고 설계 의도를 상세히 설명합니다.  
-
----
-
-## 주요 구현 내용
-
-## 1. Editor & Rendering
-
-사용자가 3D 모델을 직접 씬에 배치하고, 여러 각도에서 관찰하며, 작업 내용을 저장하고 불러올 수 있는 **직관적인 환경**을 구축했습니다.
+특히 5만 개의 `StaticMeshComponent`에 대한 **Picking 성능 측정** 시나리오를 통해, 대규모 씬에서 발생하는 병목 현상을 이해하고 이를 어떻게 효율적으로 해결하는지에 대해 중점적으로 다룹니다.
 
 ---
 
-### 1.1 StaticMesh 렌더링 및 조작
+## 2. 핵심 최적화 기법 분석
 
-- 사용자가 에디터 내에서 `.obj` 파일 기반의 **정적 메시(StaticMesh)** 를 씬에 배치하고,  
-  위치·회전·크기를 조작하며, 그 결과를 **씬 파일(.json)에 저장 및 복원**할 수 있는 기능을 구현.
-  
-1. `UStaticMeshComp`를 `UPrimitiveComponent`의 자식 클래스로 구현 → 씬에 배치 가능한 기본 단위 생성.  
-2. 에디터 UI 패널에 **드롭다운 리스트** 추가.  
-   - `TObjectIterator<UStaticMesh>`를 활용해 엔진에 로드된 모든 `UStaticMesh Asset`을 동적으로 표시.  
-3. 드롭다운에서 선택된 Asset을 `UStaticMeshComp`에 **Assign(할당)** 가능.  
-4. 렌더링 전용 **StaticMeshShader.hlsl** 추가.  
-   - `FVertexPNCT` 정점 구조체를 입력받아 **Texture & Material 처리** 수행.  
+### 2.1. Frustum Culling
 
-```cpp
-// Vertex Layout
-struct FVertexPNCT {
-    FVector Position;
-    FVector Normal;
-    FVector4 Color;
-    FVector2 UV;
-};
+카메라의 시야각 밖에 있는 물체를 렌더링 파이프라인에서 조기에 제외하는 기법입니다.
 
-// StaticMeshShader VS_INPUT
-struct VS_INPUT {
-    float3 p : POSITION;
-    float3 n : NORMAL;
-    float4 c : COLOR;
-    float2 t : TEXTURE;
-};
-````
+- **구현**:
+    - `Source/Render/Spatial/Public/Frustum.h`: `FPlane` 6개로 구성된 절두체(`FFrustum`)를 정의합니다. `ConstructFromViewProjectionMatrix` 함수를 통해 카메라의 View-Projection 행렬로부터 절두체를 생성합니다. AABB, 구(Sphere) 등이 절두체 내부에 있는지 판별하는 `IsBoxInFrustum`, `IsSphereInFrustum` 등의 함수를 제공합니다.
+    - `Source/Render/Spatial/Public/Octree.h`: Octree는 Frustum Culling을 가속화하는 데 핵심적인 역할을 합니다. `QueryFrustum` 메서드는 절두체와 겹치는 노드만을 순회하여 렌더링 후보 객체 목록을 매우 빠르게 필터링합니다. 이를 통해 씬의 모든 객체를 개별적으로 검사할 필요가 없어집니다.
+    - `Source/Render/Renderer/Public/Renderer.h`: `RenderLevel` 함수에서 현재 카메라 정보를 바탕으로 Frustum을 생성하고, 이를 Octree에 전달하여 보이는 객체 목록을 얻어와 렌더링을 수행합니다. 또한, HZB를 이용한 Occlusion Culling을 구현하여 Frustum 내에 있지만 다른 객체에 의해 가려진 객체까지 추가로 제외시킵니다. `IsOccluded` 함수가 이 역할을 담당합니다.
 
-5. `UStaticMeshComp::Serialize` 함수를 통해 **씬 저장 시 JSON 포맷으로 Asset 정보 관리**.
+### 2.2. Scene Graph
 
-   * 로드 시 `FObjManager`를 통해 재로딩 → 씬 복원.
+씬을 구성하는 객체들을 부모-자식 관계의 계층 구조(Hierarchy)로 관리하는 자료 구조입니다.
 
-```json
-"Primitives" : {
-  "3": {
-    "ObjStaticMeshAsset": "Data/Cube.obj",
-    "Location": [ -0.563450, 0.573828, -0.020000 ],
-    "Rotation": [ 0.860000, 0.000000, 5.990000 ],
-    "Scale": [ 1.000000, 1.000000, 1.000000 ],
-    "Type": "StaticMeshComp"
-  }
-}
-```
+- **구현**:
+    - `Source/Component/Public/SceneComponent.h`: 엔진의 씬 그래프의 핵심 요소입니다.
+        - `ParentAttachment` (부모)와 `Children` (자식 배열) 멤버를 통해 계층 구조를 형성합니다.
+        - `RelativeLocation`, `RelativeRotation`, `RelativeScale3D` 등 부모에 대한 상대적인 변환 값을 저장합니다.
+        - **Dirty Flag 최적화**: `bIsTransformDirty` 플래그를 사용하여, 컴포넌트의 Transform이 변경되었을 때만 월드 변환 행렬을 다시 계산합니다 (`GetWorldTransformMatrix`). 부모의 Transform이 변경되면 모든 자식들을 Dirty로 표시하여 계층 구조 전체에 변경사항을 효율적으로 전파합니다. 이는 매 프레임마다 불필요한 행렬 계산을 방지하는 중요한 최적화입니다.
 
-* **Asset ↔ Scene Object(컴포넌트) 분리** → 관리 효율성 극대화.
-* 씬 파일에는 **경로만 저장**하여 파일 크기 최소화.
-* `FObjManager`에서 **중앙 관리 → 중복 로드 방지 → 성능 및 확장성 향상**.
+### 2.3. SIMD (Single Instruction, Multiple Data)
 
----
+하나의 명령어로 여러 개의 데이터를 동시에 처리하는 기술로, 주로 벡터 및 행렬 연산과 같은 수학 계산을 가속화하는 데 사용됩니다.
 
-### 1.2 다중 뷰포트 및 직교 뷰 구현
+- **구현**:
+    - `Source/Global/Vector.h`: `FVector` 클래스의 핵심 수학 함수들이 SSE/AVX 내장 함수(Intrinsic)를 사용하여 구현되었습니다.
+        - **`Length()`**, **`LengthSquared()`**, **`Dot()`**, **`Normalize()`** 등의 함수 내부에서 `__m128` 데이터 타입과 `_mm_mul_ps`, `_mm_hadd_ps`, `_mm_rsqrt_ss` 같은 SIMD 명령어를 직접 사용하여 CPU 연산을 최적화하고 있습니다.
 
-* 단일 Perspective 뷰 → Orthogonal 뷰를 포함한 4분할 뷰포트 환경 구현.
-* 사용자는 **스플리터** 및 **버튼**으로 뷰포트의 수와 크기 조절 가능.
+### 2.4. 공간 분할 (Spatial Partitioning)
 
-1. `SSplitterH`, `SSplitterV` 클래스 구현 (재귀적 화면 분할).
+넓은 공간을 작은 영역으로 나누어 관리함으로써, 특정 위치나 영역에 대한 검색, 충돌 감지, 컬링 등의 연산을 가속화하는 기법입니다. 우리 엔진에서는 Octree와 BVH를 핵심적으로 사용합니다.
 
-```cpp
-class SSplitter : public SWindow {
-    SWindow* SideLT; // Left or Top
-    SWindow* SideRB; // Right or Bottom
-};
-```
+#### 2.4.1. Octree
 
-2. `FViewport`, `FViewportClient` 도입 → 뷰포트별 카메라(Perspective/Orthogonal) 관리.
-3. `RSSetViewports` API 사용 → 각 뷰포트 영역에 맞게 렌더링 출력.
-4. 스플리터 위치는 **Editor.ini에 저장** → 레이아웃 복원.
-5. Perspective 뷰 카메라는 **씬 파일에 직렬화(Serializer)** → 마지막 카메라 구도 유지.
+공간을 정육면체 형태로 8개의 자식 노드로 재귀적으로 분할하는 구조입니다. 주로 동적인 객체들을 관리하고, 넓은 영역에 대한 쿼리(Frustum Culling 등)에 유리합니다.
 
-```json
-"PerspectiveCamera": {
-  "Location": [0.000000, 2.000000, -5.000000],
-  "Rotation": [0.100000, 0.000000, 0.000000],
-  "FOV": 60.0,
-  "NearClip": 0.100000,
-  "FarClip": 1000.000000
-}
-```
+- **구현**:
+    - `Source/Render/Spatial/Public/Octree.h`: `FOctree` 클래스는 씬에 존재하는 `UPrimitiveComponent`들을 관리합니다.
+        - `Insert`, `Remove`를 통해 동적으로 객체를 추가/제거할 수 있습니다.
+        - `QueryFrustum` 메서드를 통해 Frustum Culling을 효율적으로 수행합니다.
+        - **계층적 노드 컬링**: `ConsecutiveOccludedFrames` 변수를 통해 특정 노드가 N 프레임 연속으로 화면에 보이지 않을 경우, 해당 노드 전체를 컬링 대상에서 제외하는 고급 최적화 기법이 포함되어 있습니다.
 
-* 다중 뷰포트 + 직교 뷰 → **정밀한 오브젝트 배치 필수**.
-* 전체 구도는 Perspective로 확인, 세부 축 조정은 Orthogonal 뷰로 처리.
-* **편의성과 정확성 동시 확보**.
+#### 2.4.2. BVH (Bounding Volume Hierarchy)
 
----
+객체들을 감싸는 경계 볼륨(Bounding Volume)들을 계층적인 트리 구조로 구성하는 방식입니다. 주로 정적인 객체들에 대해 사용되며, 특히 레이캐스팅(Ray-Casting) 연산에 매우 효율적입니다.
 
-## 2. Engine Core (눈에 안 보이는 세상)
+- **구현**:
+    - **`FStaticMeshBVH` (Bottom-Level Acceleration Structure - BLAS)**
+        - `Source/Utility/Public/StaticMeshBVH.h`: 단일 `StaticMesh`를 구성하는 수많은 삼각형(Triangle)들에 대한 BVH를 구축합니다.
+        - Picking 시, 레이가 메쉬와 충돌했는지 판별할 때 모든 삼각형을 검사하는 대신, BVH를 따라 내려가며 소수의 삼각형 후보군만을 빠르게 추려냅니다.
+        - **SoA (Structure-of-Arrays)**: 삼각형의 정점, 엣지 등의 데이터를 `TriV0X`, `TriE1X` 와 같이 배열로 분리하여 저장함으로써, 순회 시 캐시 효율성을 극대화합니다.
+    - **`FSceneBVH` (Top-Level Acceleration Structure - TLAS)**
+        - `Source/Utility/Public/SceneBVH.h`: 씬에 존재하는 여러 `UPrimitiveComponent` 객체들에 대한 상위 레벨 BVH를 구축합니다.
+        - Picking 시, 먼저 `SceneBVH`를 통해 레이와 충돌 가능성이 있는 소수의 객체 후보군을 선별하고, 그 후에 해당 객체의 `StaticMeshBVH`를 검사하는 2단계 계층 구조를 통해 엄청난 가속을 얻습니다.
+        - **SAH (Surface Area Heuristic)**: BVH 빌드 시 표면적 휴리스틱을 사용하여คุณภาพ 높은 트리를 생성합니다.
+        - **Refit**: 객체가 이동했을 때 전체 BVH를 재빌드하지 않고, 기존 구조를 유지한 채 AABB만 업데이트하는 `Refit` 기능을 지원하여 동적인 씬에 더 빠르게 대응할 수 있습니다.
 
-보이지 않는 영역에서는 외부 데이터를 **엔진 친화적 구조로 가공**하고, 효율적으로 관리하며,
-다른 시스템에서 쉽게 접근 가능하도록 **견고한 기반을 구축**했습니다.
+#### 2.4.3. K-d tree
 
----
+K-d 트리는 공간을 축 기준으로 분할하는 또 다른 공간 분할 자료구조이지만, 현재 프로젝트에는 도입하지 않았습니다. 대신 BVH와 Octree를 중심으로 공간 분할을 구현하였습니다.
 
-### 2.1 Wavefront OBJ 파싱 및 데이터 파이프라인
+### 2.5. RAII (Resource Acquisition Is Initialization)
 
-* `.obj` / `.mtl` 파일을 읽어, 엔진에서 렌더링 가능한 **FStaticMesh** 형식으로 변환.
+"자원 획득은 초기화다"라는 C++의 핵심 원칙 중 하나입니다. 객체가 생성될 때(초기화) 자원을 획득하고, 객체가 소멸될 때(스코프를 벗어날 때) 자동으로 자원을 해제하도록 하여 자원 누수를 방지하고 코드를 안전하게 만듭니다.
 
-1. `FObjImporter` 클래스 구현 → .obj 파싱 → Raw Data(`FObjInfo`) 생성.
-2. Raw Data → \*\*GPU 최적화된 Cooked Data(`FStaticMesh`)\*\*로 변환.
+- **구현**:
+    - `Source/Utility/Public/ScopeCycleCounter.h`: `FScopeCycleCounter` 클래스는 RAII의 완벽한 예시입니다.
+        - 생성자에서 `FPlatformTime::Cycles64()`를 호출하여 시간 측정을 시작합니다.
+        - 소멸자(컴파일러에 의해 스코프 끝에 자동으로 호출됨)에서 현재 시간과의 차이를 계산하여 성능 통계를 기록하고 종료합니다.
+        - 이를 통해 개발자는 수동으로 타이머를 멈추는 코드를 작성할 필요가 없으며, 함수가 중간에 예외를 던지거나 반환되어도 항상 안전하게 성능 측정이 종료됨을 보장받습니다.
 
-   * **중복 제거된 고유 정점 생성 + 인덱스 버퍼 구성**.
+### 2.6. Performance Profiling
 
-```cpp
-// Raw Data
-struct FObjInfo { ... };
+코드의 특정 구간이 실행되는 데 걸리는 시간을 측정하여 성능 병목 지점을 찾아내는 과정입니다.
 
-// Cooked Data
-struct FStaticMesh {
-    std::string PathFileName;
-    TArray<FNormalVertex> Vertices;
-    TArray<uint32> Indices;
-    // + Material Section 정보
-};
-```
+- **구현**:
+    - `Source/Utility/Public/ScopeCycleCounter.h`: 위에서 설명한 `FScopeCycleCounter`가 프로파일링의 핵심 도구입니다.
+    - `GetPickingStatId()`, `GetSceneBVHTraverseStatId()` 등과 같이 측정할 기능별로 `TStatId`를 부여하여 통계를 구분합니다.
+    - `#ifdef ENABLE_BVH_STATS` 와 같은 전처리기 매크로를 사용하여, 릴리즈 빌드에서는 프로파일링 관련 코드가 컴파일되지 않도록 하여 오버헤드를 제거할 수 있습니다.
+    - `Source/Render/UI/Overlay/Public/StatOverlay.h` (파일 목록에서 확인)는 이렇게 수집된 통계 정보를 화면에 시각적으로 표시하는 역할을 합니다.
 
-3. 다중 Material 지원 → `.mtl` 파일 파싱 후 FStaticMesh 내에 **Material Section 관리**.
+### 2.7. 렌더링 최적화
 
-* Raw Data (편집 친화) vs Cooked Data (GPU 최적화) **분리 필수**.
-* Cooked Data로 Baking/Cooking → **로딩 속도 및 렌더링 성능 최적화**.
+#### 2.7.1. Sorting
+
+렌더링할 객체들을 특정 기준(셰이더, 텍스처, 거리 등)에 따라 정렬함으로써, GPU의 상태 변경(Render State Change)을 최소화하여 Draw Call의 효율을 높이는 기법입니다. 예를 들어, 같은 셰이더와 텍스처를 사용하는 물체들을 모아서 한 번에 그리면 GPU가 더 효율적으로 일할 수 있습니다. `Renderer.cpp`의 `RenderLevel` 함수 내에서 이러한 정렬 로직이 구현되어있습니다.
+
+#### 2.7.2. Draw Call 및 Render State
+
+- **Draw Call 최소화**: Frustum Culling과 Occlusion Culling을 통해 화면에 보이지 않는 객체에 대한 Draw Call 자체를 원천적으로 차단하는 것이 가장 중요한 최적화입니다.
+- **Render State 캐싱**: GPU 상태(Rasterizer, Blend, Depth-Stencil 등)를 변경하는 것은 비용이 큰 작업입니다.
+    - `Source/Render/Renderer/Public/Renderer.h`: `URenderer` 클래스 내의 `RasterCache` (`TMap<FRasterKey, ID3D11RasterizerState*, ...>`)가 좋은 예시입니다.
+    - Fill Mode, Cull Mode 등의 설정이 동일한 `ID3D11RasterizerState`가 요청되면, 새로 생성하지 않고 `TMap`에 캐싱된 기존 객체를 재사용합니다. 이는 `GetRasterizerState` 함수를 통해 구현되며, 불필요한 D3D11 API 호출과 객체 생성을 줄여줍니다.
 
 ---
 
-### 2.2 Asset 관리 시스템 (FObjManager & UStaticMesh)
+## 3. 주요 시나리오 분석: 50,000개 StaticMesh Picking
 
-1. `FObjManager` → FStaticMesh(Cooked Data) **싱글톤 캐싱 관리**.
+5만 개의 `StaticMeshComponent`가 배치된 씬에서 특정 위치를 클릭하여 객체를 선택(Picking)하는 상황을 가정합니다.
 
-```cpp
-class FObjManager {
-private:
-    static std::map<string, FStaticMesh*> ObjStaticMeshMap;
-public:
-    static FStaticMesh* LoadObjStaticMeshAsset(const std::string& PathFileName);
-    static UStaticMesh* LoadObjStaticMesh(const std::string& PathFileName);
-};
-```
+- **Наивный подход (느린 방법)**:
+    1. 5만 개의 모든 `StaticMeshComponent`를 순회합니다.
+    2. 각각의 컴포넌트에 대해, 클릭 지점에서 발사된 레이(Ray)와 객체의 모든 삼각형 간의 교차 검사를 수행합니다.
+    3. 이는 `50,000 * (메쉬 당 삼각형 수)` 만큼의 엄청난 연산을 필요로 하며, 실시간으로 처리하는 것은 불가능에 가깝습니다.
 
-2. `UStaticMesh` → `UObject` 상속, FStaticMesh를 **래핑(Wrapper)**.
+- **GTL Engine의 최적화된 접근 방식 (계층적 가속 구조 활용)**:
+    1. **Scene-Level (TLAS)**: `ObjectPicker::PickPrimitive` 함수는 먼저 레이를 `FSceneBVH`에 전달합니다. BVH 트리를 따라 내려가면서 레이와 전혀 겹치지 않는 수많은 객체들(의 AABB)이 매우 빠르게 제외됩니다. 이 단계가 끝나면 충돌 후보 객체는 5만 개에서 수십 개 이하로 줄어듭니다.
+    2. **Mesh-Level (BLAS)**: 추려진 소수의 후보 객체(`StaticMeshComponent`) 각각에 대해, 이제 레이를 해당 객체의 로컬 공간으로 변환하여 `FStaticMeshBVH`와 교차 검사를 수행합니다. 이 단계에서 메쉬를 구성하는 수천, 수만 개의 삼각형 중 레이와 충돌 가능성이 있는 극소수의 삼각형만이 후보로 남게 됩니다.
+    3. **Triangle-Level**: 마지막으로, 최종 후보로 남은 몇 개의 삼각형에 대해서만 정밀한 레이-삼각형 교차 검사(`IsRayTriangleCollided`)를 수행하여 정확한 충돌 지점과 거리를 계산합니다.
 
-```cpp
-class UStaticMesh : public UObject {
-    FStaticMesh* StaticMeshAsset;
-    ...
-};
-```
-
-3. `UStaticMeshComp` → 어떤 메시 데이터를 렌더링할지 `UStaticMesh` 포인터로 지정.
-
-* `FObjManager` 캐싱 → **중복 파싱 방지**.
-* `UStaticMesh`를 `UObject`화 → **GC, Reflection, Serializer 활용 가능**.
-* 정적 메시가 단순 데이터가 아닌, 엔진 관리 **완전한 Asset**으로 기능.
+이러한 **SceneBVH → StaticMeshBVH → Triangle** 순서의 계층적(Hierarchical) 테스트는 검사 대상을 기하급수적으로 줄여나가기 때문에, 5만 개라는 엄청난 수의 객체 속에서도 실시간으로 정확한 Picking이 가능하게 됩니다. `FScopeCycleCounter`를 `PickPrimitive` 함수에 적용하여 이 과정의 성능을 측정하면, 최적화의 효과를 명확히 수치로 확인할 수 있습니다.
 
 ---
 
-### 2.3 TObjectIterator 구현
+## 4. 결론
 
-* 특정 타입의 모든 `UObject` 인스턴스를 순회할 수 있는 **템플릿 이터레이터** 구현.
-
-1. 내부적으로 전역 배열 `GObjObjects` 순회.
-2. `operator++` 오버로딩 → **유효한 TObject 타입**만 탐색.
-
-```cpp
-// 모든 UStaticMesh 순회 예시
-for (TObjectIterator<UStaticMesh> It; It; ++It) {
-    UStaticMesh* StaticMesh = *It;
-    // ...
-}
-```
-
-* **Iterator 패턴 적용** → 특정 타입 오브젝트 접근 로직 단순화.
-* 에디터 UI, 씬 관리 등에서 코드 가독성과 유지보수성 향상.
-
----
-
-## 결론
-
-4주차 개발을 통해 **3D 데이터를 저장 및 로드하고 편집의 자유도가 존재하는 엔진**을 완성했습니다.
-
-* **Raw → Cooked Data 변환**
-* **Asset 관리 시스템 구축**
-* **사용자 친화적 에디터 UI**
-
-**Parser, Serializer, Iterator**와 같은 관리가 용이한 개념을 적용하고,
-**StaticMesh, Material, Texture** 를 추가하고, 결합하여
-**더 복잡하고 사실적인 기능을 보장하는 에디터**를 구성할 수 있는 발판을 가지게 되었습니다.
-
-```
-
+GTL Engine은 Frustum/Occlusion Culling, 계층적 Scene Graph, SIMD를 통한 수학 연산 가속, 그리고 목적에 맞는 공간 분할 자료구조(Octree, BVH)의 전략적 사용 등 다양한 고급 최적화 기법을 적극적으로 활용하고 있습니다. 특히 Picking 시나리오에서 볼 수 있듯이, BVH를 계층적으로 구성하여 대규모 씬에서의 레이캐스팅 성능을 극대화한 점이 인상적입니다. 또한 RAII를 활용한 안전한 성능 측정 유틸리티와 Render State 캐싱 등은 코드의 안정성과 효율성을 모두 고려한 설계임을 보여줍니다.
