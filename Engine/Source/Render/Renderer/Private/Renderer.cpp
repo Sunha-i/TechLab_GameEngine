@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Render/Renderer/Public/Renderer.h"
+#include "Render/Renderer/Public/SimpleCommandBuffer.h"
 #include <chrono>
 #include "Render/Renderer/Public/Pipeline.h"
 #include "Render/FontRenderer/Public/FontRenderer.h"
@@ -32,6 +33,13 @@ void URenderer::Init(HWND InWindowHandle)
 	DeviceResources = new UDeviceResources(InWindowHandle);
 	Pipeline = new UPipeline(GetDeviceContext());
 	ViewportClient = new FViewport();
+	
+	// CommandBuffer 초기화
+	CommandBuffer = new USimpleCommandBuffer();
+	CommandBuffer->Initialize(GetDeviceContext());
+	
+	// 5만개 오브젝트 환경에서 성능 테스트를 위해 CommandBuffer 활성화
+	/*CommandBuffer->SetEnabled(true);*/
 
 	// 래스터라이저 상태 생성
 	CreateRasterizerState();
@@ -63,6 +71,9 @@ void URenderer::Release()
 	ReleaseComputeShader();
 	ReleaseDepthStencilState();
 	ReleaseRasterizerState();
+
+	// CommandBuffer 해제
+	SafeDelete(CommandBuffer);
 
 	SafeDelete(ViewportClient);
 
@@ -406,7 +417,13 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 	// Get view mode from editor
     const EViewModeIndex ViewMode = ULevelManager::GetInstance().GetEditor()->GetViewMode();
 
-	// 렌더링 콜백 함수
+	// CommandBuffer 프레임 시작
+	if (CommandBuffer)
+	{
+		CommandBuffer->BeginFrame();
+	}
+	
+	// 렌더링 콜백 함수 - CommandBuffer 사용
 	auto RenderCallback = [&renderedPrimitiveCount, ViewMode, this](UPrimitiveComponent* primitive, const void* context) -> void
 	{
 		if (!primitive) return;
@@ -419,7 +436,7 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 		// 카운트 증가
 		renderedPrimitiveCount++;
 
-		// 실제 렌더링 로직
+		// 렌더 상태 설정
 		FRenderState RenderState = primitive->GetRenderState();
 		if (ViewMode == EViewModeIndex::VMI_Wireframe)
 		{
@@ -429,14 +446,31 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 
 		ID3D11RasterizerState* LoadedRasterizerState = GetRasterizerState(RenderState);
 
-		switch (primitive->GetPrimitiveType())
+		// CommandBuffer에 렌더링 명령 추가 (즉시 렌더링 대신 배치 처리)
+		if (CommandBuffer)
 		{
-		case EPrimitiveType::StaticMesh:
-			RenderStaticMesh(Cast<UStaticMeshComponent>(primitive), LoadedRasterizerState);
-			break;
-		default:
-			RenderPrimitiveDefault(primitive, LoadedRasterizerState);
-			break;
+			switch (primitive->GetPrimitiveType())
+			{
+			case EPrimitiveType::StaticMesh:
+				CommandBuffer->AddStaticMeshCommand(Cast<UStaticMeshComponent>(primitive), LoadedRasterizerState);
+				break;
+			default:
+				CommandBuffer->AddPrimitiveCommand(primitive, LoadedRasterizerState);
+				break;
+			}
+		}
+		else
+		{
+			// Fallback: 즉시 렌더링
+			switch (primitive->GetPrimitiveType())
+			{
+			case EPrimitiveType::StaticMesh:
+				RenderStaticMesh(Cast<UStaticMeshComponent>(primitive), LoadedRasterizerState);
+				break;
+			default:
+				RenderPrimitiveDefault(primitive, LoadedRasterizerState);
+				break;
+			}
 		}
 	};
 
@@ -528,8 +562,13 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
         UE_LOG("==============================================");
     }
 
-	// 람다 기반 렌더링에서는 이미 렌더링이 완료됨
-	// VisiblePrimitives 업데이트는 더 이상 필요하지 않음
+	// CommandBuffer에 기록된 모든 명령 실행 (성능 향상의 핀심!)
+	if (CommandBuffer)
+	{
+		CommandBuffer->ExecuteCommands();
+	}
+	
+	// 렌더링 완료 - CommandBuffer가 모든 작업을 배치로 처리했음
 
 	// 람다 기반 렌더링이 이미 수행됨 - 기존 루프는 더 이상 필요하지 않음
 	/*
@@ -2117,11 +2156,27 @@ float URenderer::SampleHZBRect(float screenX, float screenY, float width, float 
 	mipWidth = std::min(mipWidth, CachedHZBWidth - mipX);
 	mipHeight = std::min(mipHeight, CachedHZBHeight - mipY);
 
-	// 캐시된 데이터에서 직접 최대값 찾기 (CPU에서 빠른 처리)
+	// SIMD로 최적화된 최대값 찾기 (4개씩 동시 처리)
 	float maxDepth = 0.0f;
+	__m128 maxVec = _mm_setzero_ps();
+	
 	for (uint32 y = mipY; y < mipY + mipHeight; ++y)
 	{
-		for (uint32 x = mipX; x < mipX + mipWidth; ++x)
+		uint32 x = mipX;
+		// 4개씩 배치로 처리
+		for (; x + 3 < mipX + mipWidth; x += 4)
+		{
+			uint32 index = y * CachedHZBWidth + x;
+			if (index + 3 < CachedHZBLevel3.size())
+			{
+				// 4개 값을 동시에 로드
+				__m128 depthVec = _mm_loadu_ps(&CachedHZBLevel3[index]);
+				maxVec = _mm_max_ps(maxVec, depthVec);
+			}
+		}
+		
+		// 나머지 처리
+		for (; x < mipX + mipWidth; ++x)
 		{
 			uint32 index = y * CachedHZBWidth + x;
 			if (index < CachedHZBLevel3.size())
@@ -2129,6 +2184,14 @@ float URenderer::SampleHZBRect(float screenX, float screenY, float width, float 
 				maxDepth = std::max(maxDepth, CachedHZBLevel3[index]);
 			}
 		}
+	}
+	
+	// SIMD 결과에서 최대값 추출
+	float simdResults[4];
+	_mm_storeu_ps(simdResults, maxVec);
+	for (int i = 0; i < 4; ++i)
+	{
+		maxDepth = std::max(maxDepth, simdResults[i]);
 	}
 
 	return maxDepth;
@@ -2457,4 +2520,24 @@ void URenderer::ReleaseCachedHZB() const
 	bHZBCacheValid = false;
 	CachedHZBWidth = 0;
 	CachedHZBHeight = 0;
+}
+
+/**
+ * @brief CommandBuffer 활성화/비활성화 설정
+ */
+void URenderer::EnableCommandBuffer(bool bEnabled) const
+{
+	if (CommandBuffer)
+	{
+		CommandBuffer->SetEnabled(bEnabled);
+		UE_LOG("CommandBuffer %s", bEnabled ? "Enabled" : "Disabled");
+	}
+}
+
+/**
+ * @brief CommandBuffer 활성화 상태 확인
+ */
+bool URenderer::IsCommandBufferEnabled() const
+{
+	return CommandBuffer ? CommandBuffer->IsEnabled() : false;
 }

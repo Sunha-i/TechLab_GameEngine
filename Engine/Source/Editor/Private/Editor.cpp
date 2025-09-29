@@ -458,6 +458,8 @@ void UEditor::ProcessMouseInput(ULevel* InLevel)
 	static EGizmoDirection PreviousGizmoDirection = EGizmoDirection::None;
 	FVector CollisionPoint;
 	float ActorDistance = -1;
+	// gizmo 클릭으로 피킹을 시작한 경우 중복 시작을 막기 위한 플래그
+	bool bGizmoDragStarted = false;
 
 	if (InputManager.IsKeyPressed(EKeyInput::Tab))
 	{
@@ -469,13 +471,12 @@ void UEditor::ProcessMouseInput(ULevel* InLevel)
 	}
 	if (InputManager.IsKeyReleased(EKeyInput::MouseLeft))
 	{
-		// 드래그 끝나면 선택 액터의 프리미티브를 처리
 		if (Gizmo.IsDragging() && Gizmo.GetSelectedActor())
 		{
-			// BVH) add to dirty queue
+			// 드래그 끝나면 선택 액터의 프리미티브를 더티 큐에 등록
 			MarkActorPrimitivesDirty(Gizmo.GetSelectedActor());
 
-			// Octree) add to dynamic list
+			// Octree 동적 목록으로 이동
 			for (const auto& Comp : Gizmo.GetSelectedActor()->GetOwnedComponents())
 			{
 				if (auto* Prim = Cast<UPrimitiveComponent>(Comp.Get()))
@@ -520,6 +521,7 @@ void UEditor::ProcessMouseInput(ULevel* InLevel)
 	{
 		if (InLevel->GetSelectedActor() && Gizmo.HasActor())
 		{
+			// 매 프레임 마우스 포인터에 의한 기즈모 호버/충돌 계산
 			ObjectPicker.PickGizmo(CurrentCamera, WorldRay, Gizmo, CollisionPoint);
 		}
 		else
@@ -529,14 +531,25 @@ void UEditor::ProcessMouseInput(ULevel* InLevel)
 
 		if (!ImGui::GetIO().WantCaptureMouse && InputManager.IsKeyPressed(EKeyInput::MouseLeft))
 		{
-			// 퍼포먼스 측정용 카운터 시작
+			// 퍼포먼스 측정용 카운터 시작 (BVH 탐색을 수행하는 경우에만 측정)
 			FScopeCycleCounter PickCounter(GetPickingStatId());
 
-			if (ULevelManager::GetInstance().GetCurrentLevel()->GetShowFlags() & EEngineShowFlags::SF_Primitives)
+			// 만약 기즈모가 활성화되어 있고(선택된 액터가 있고), 현재 마우스가 기즈모 위에 있다면
+			if (Gizmo.HasActor() && Gizmo.GetGizmoDirection() != EGizmoDirection::None)
 			{
-				// BVH 사용 피킹
-				UPrimitiveComponent* HitPrim = PickPrimitiveUsingBVH(CurrentCamera, WorldRay, InLevel, &ActorDistance);
-				ActorPicked = HitPrim ? HitPrim->GetOwner() : nullptr;
+				Gizmo.OnMouseDragStart(CollisionPoint);
+				InteractionViewport = CurrentViewport;
+				ActorPicked = Gizmo.GetSelectedActor();
+				bGizmoDragStarted = true;
+			}
+			else
+			{
+				if (ULevelManager::GetInstance().GetCurrentLevel()->GetShowFlags() & EEngineShowFlags::SF_Primitives)
+				{
+					// BVH 사용 피킹
+					UPrimitiveComponent* HitPrim = PickPrimitiveUsingBVH(CurrentCamera, WorldRay, InLevel, &ActorDistance);
+					ActorPicked = HitPrim ? HitPrim->GetOwner() : nullptr;
+				}
 			}
 
 			// 퍼포먼스 측정 종료 및 시간, 카운트 누적 -> RAII 객체 소멸 시점에 자동으로 처리
@@ -555,9 +568,13 @@ void UEditor::ProcessMouseInput(ULevel* InLevel)
 			PreviousGizmoDirection = Gizmo.GetGizmoDirection();
 			if (InputManager.IsKeyPressed(EKeyInput::MouseLeft))
 			{
-				Gizmo.OnMouseDragStart(CollisionPoint);
-				// 드래그가 활성화하면 뷰포트를 고정합니다.
-				InteractionViewport = CurrentViewport;
+				// 이미 위에서 드래그를 시작했다면 다시 호출하지 않음
+				if (!bGizmoDragStarted)
+				{
+					Gizmo.OnMouseDragStart(CollisionPoint);
+					InteractionViewport = CurrentViewport;
+				}
+				// else: 이미 시작한 상태이므로 중복 호출 생략
 			}
 			else
 			{
@@ -676,14 +693,54 @@ UPrimitiveComponent* UEditor::PickPrimitiveUsingBVH(UCamera* InCamera, const FRa
 	// 좁은단계 람다: 한 프리미티브에 대해서만 정밀 검사 수행
 	auto PreciseTest = [&](UPrimitiveComponent* Prim, float& InOutHitDist) -> bool
 		{
-			FScopeCycleCounter Counter(GetPreciseTestStatId());
+			FScopeCycleCounter Counter(GetPickPrimitiveStatId());
 
-			float Dist = InOutHitDist; // 현재 bestDist로 초기화
+			// 1) 아주 저비용의 월드-스페어(또는 tight AABB 중심 반지름) 테스트로 대부분의 후보를 걸러냄
+			FVector WorldMin, WorldMax;
+			Prim->GetWorldAABB(WorldMin, WorldMax); // 이미 사용중인 API
+
+			// 중심과 반지름 계산(cheap)
+			const FVector Center{ (WorldMin.X + WorldMax.X) * 0.5f, (WorldMin.Y + WorldMax.Y) * 0.5f, (WorldMin.Z + WorldMax.Z) * 0.5f };
+			const FVector Ext = FVector{ WorldMax.X - Center.X, WorldMax.Y - Center.Y, WorldMax.Z - Center.Z };
+			const float Radius = Ext.Length(); // AABB의 반대편 코너까지의 거리: 보수적인 반지름
+
+			// Ray-sphere intersection (WorldRay는 정규화된 Direction을 가정)
+			const FVector RayO{ WorldRay.Origin.X, WorldRay.Origin.Y, WorldRay.Origin.Z };
+			const FVector RayD{ WorldRay.Direction.X, WorldRay.Direction.Y, WorldRay.Direction.Z };
+
+			const FVector L = RayO - Center;
+			const float b = RayD.Dot(L);
+			const float c = L.Dot(L) - Radius * Radius;
+			const float disc = b * b - c;
+			if (disc < 0.0f)
+			{
+				return false; // 스페어 미교차 -> 빠르게 탈락
+			}
+
+			// 근 중 유효한 t (거리)를 구함(양수)
+			const float sqrtD = sqrtf(disc);
+			const float t0 = -b - sqrtD;
+			const float t1 = -b + sqrtD;
+			float t = (t0 >= 0.0f) ? t0 : ((t1 >= 0.0f) ? t1 : -1.0f);
+			if (t < 0.0f)
+			{
+				return false;
+			}
+
+			// 이미 알고 있는 현재 best보다 멀면 정밀 검사 불필요
+			if (t >= InOutHitDist)
+			{
+				return false;
+			}
+
+			// 2) 스페어 테스트를 통과하면 실제(무거운) 정밀 검사 수행 — 경량화된 fast 경로 사용
+			float Dist = InOutHitDist;
 			if (ObjectPicker.PickPrimitive(InCamera, WorldRay, Prim, &Dist) && Dist < InOutHitDist)
 			{
 				InOutHitDist = Dist;
 				return true;
 			}
+
 			return false;
 		};
 

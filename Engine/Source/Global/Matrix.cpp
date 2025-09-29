@@ -1,4 +1,7 @@
 #include "pch.h"
+#include <immintrin.h>  // SSE/AVX 지원
+#include <xmmintrin.h>  // SSE
+#include <emmintrin.h>  // SSE2
 
 
 FMatrix FMatrix::UEToDx = FMatrix(
@@ -71,20 +74,34 @@ FMatrix FMatrix::Identity()
 
 
 /**
-* @brief 두 행렬곱을 진행한 행렬을 반환하는 연산자 함수
+* @brief 두 행렬곱을 진행한 행렬을 반환하는 연산자 함수 (SIMD 최적화)
 */
 FMatrix FMatrix::operator*(const FMatrix& InOtherMatrix) const
 {
 	FMatrix Result;
 
+	// SIMD를 사용한 4x4 행렬 곱셈 최적화
 	for (int32 i = 0; i < 4; ++i)
 	{
+		// 각 행을 SIMD 레지스터에 로드
+		__m128 row = _mm_load_ps(&Data[i][0]);
+		
 		for (int32 j = 0; j < 4; ++j)
 		{
-			for (int32 k = 0; k < 4; ++k)
-			{
-				Result.Data[i][j] += Data[i][k] * InOtherMatrix.Data[k][j];
-			}
+			// 다른 행렬의 열을 SIMD 레지스터에 로드
+			__m128 col = _mm_set_ps(
+				InOtherMatrix.Data[3][j],
+				InOtherMatrix.Data[2][j],
+				InOtherMatrix.Data[1][j],
+				InOtherMatrix.Data[0][j]
+			);
+			
+			// 벡터 내적 계산
+			__m128 mul = _mm_mul_ps(row, col);
+			__m128 sum = _mm_hadd_ps(mul, mul);
+			sum = _mm_hadd_ps(sum, sum);
+			
+			Result.Data[i][j] = _mm_cvtss_f32(sum);
 		}
 	}
 
