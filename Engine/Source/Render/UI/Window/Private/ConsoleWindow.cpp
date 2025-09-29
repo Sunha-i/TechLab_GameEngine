@@ -22,6 +22,7 @@ UConsoleWindow::UConsoleWindow()
 	Config.DefaultSize = ImVec2(1000, 260);
 	Config.DefaultPosition = ImVec2(10, 770);
 	Config.MinSize = ImVec2(1000, 260);
+	Config.InitialState = EUIWindowState::Minimized; // 기본적으로 축소된 상태로 시작
 	Config.bResizable = true;
 	Config.bMovable = true;
 	Config.bCollapsible = true;

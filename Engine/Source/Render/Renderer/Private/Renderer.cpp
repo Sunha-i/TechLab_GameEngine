@@ -270,26 +270,6 @@ void URenderer::ReleaseDepthStencilState()
 // Renderer.cpp
 void URenderer::Update()
 {
-	// 60프레임마다 HZB 유지 상태 체크
-	static int frameCount = 0;
-	frameCount++;
-
-	if (frameCount % 60 == 0)
-	{
-		// 렌더 시작 전 HZB 상태 체크 (이전 프레임 데이터)
-		const D3D11_VIEWPORT& viewport = DeviceResources->GetViewportInfo();
-		uint32 centerX = static_cast<uint32>(viewport.Width) / 2;
-		uint32 centerY = static_cast<uint32>(viewport.Height) / 2;
-
-		float level0Depth = SampleHZBDepth(0, centerX, centerY);
-		float level1Depth = SampleHZBDepth(1, centerX / 2, centerY / 2);
-		float level2Depth = SampleHZBDepth(2, centerX / 4, centerY / 4);
-		float level3Depth = SampleHZBDepth(3, centerX / 8, centerY / 8);
-
-		UE_LOG("=== HZB 체크 (프레임 %d, 렌더 시작 전) ===", frameCount);
-		UE_LOG("화면 중앙 (%d,%d) - L0:%.3f L1:%.3f L2:%.3f L3:%.3f",
-			centerX, centerY, level0Depth, level1Depth, level2Depth, level3Depth);
-	}
 
 	RenderBegin();
 
@@ -325,23 +305,6 @@ void URenderer::Update()
 	// HZB 생성 직후 Occlusion Culling용 캐시 생성
 	CacheHZBForOcclusion();
 
-	// GenerateHZB 직후 HZB 상태 체크 (60프레임마다)
-	if (frameCount % 60 == 0)
-	{
-		const D3D11_VIEWPORT& viewport = DeviceResources->GetViewportInfo();
-		uint32 centerX = static_cast<uint32>(viewport.Width) / 2;
-		uint32 centerY = static_cast<uint32>(viewport.Height) / 2;
-
-		float level0Depth = SampleHZBDepth(0, centerX, centerY);
-		float level1Depth = SampleHZBDepth(1, centerX / 2, centerY / 2);
-		float level2Depth = SampleHZBDepth(2, centerX / 4, centerY / 4);
-		float level3Depth = SampleHZBDepth(3, centerX / 8, centerY / 8);
-
-		UE_LOG("=== HZB 체크 (프레임 %d, GenerateHZB 직후) ===", frameCount);
-		UE_LOG("화면 중앙 (%d,%d) - L0:%.3f L1:%.3f L2:%.3f L3:%.3f",
-			centerX, centerY, level0Depth, level1Depth, level2Depth, level3Depth);
-		UE_LOG("==========================================");
-	}
 
 	// 최상위 에디터/GUI는 프레임에 1회만
 	UUIManager::GetInstance().Render();
@@ -381,7 +344,6 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 	// 통계 초기화
 	uint32 totalStaticPrimitives = CurrentLevel->GetStaticOctree().GetObjectCount();
 	uint32 totalDynamicPrimitives = CurrentLevel->GetDynamicPrimitives().size();
-	OcclusionStats.TotalPrimitives = totalStaticPrimitives + totalDynamicPrimitives;
     uint32 lodCounts[3] = { 0 };
 
 
@@ -521,66 +483,6 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 		}
 		RenderCallback(DynPrim, nullptr);
 	}
-
-	// 임시로 빈 배열을 만들어 기존 로직과 호환성 유지
-	TArray<UPrimitiveComponent*> VisiblePrimitives; // 빈 배열
-
-	// 람다 기반 렌더링 통계
-	OcclusionStats.FrustumCulledPrimitives = OcclusionStats.TotalPrimitives - renderedPrimitiveCount;
-
-	// 카메라 움직임 감지 제거 - 대신 더 보수적인 컬링 사용
-
-	// Occlusion Culling Test (Frustum Culling 후에 적용)
-	// 안전성을 위해 캐시가 유효할 때만 수행
-	uint32 occludedCount = 0;
-
-	// Occlusion Culling 성능 측정 시작
-	auto occlusionStart = std::chrono::high_resolution_clock::now();
-
-	// 람다 기반 렌더링 - 이미 렌더링이 완료됨
-	if (bHZBCacheValid && !CachedHZBLevel3.empty())
-	{
-		// 렌더링된 객체 수 기반으로 통계 계산
-		occludedCount = OcclusionStats.TotalPrimitives - renderedPrimitiveCount;
-	}
-	else
-	{
-		// 캐시가 유효하지 않으면 컬링 없이 모든 객체 렌더링
-		occludedCount = 0;
-	}
-
-	// Occlusion Culling 성능 측정 종료
-	auto occlusionEnd = std::chrono::high_resolution_clock::now();
-	auto occlusionDuration = std::chrono::duration_cast<std::chrono::microseconds>(occlusionEnd - occlusionStart);
-	OcclusionStats.OcclusionCullingTimeMs = occlusionDuration.count() / 1000.0f;
-
-	// 통계 업데이트
-	OcclusionStats.OcclusionCulledPrimitives = occludedCount;
-	OcclusionStats.RenderedPrimitives = renderedPrimitiveCount;
-
-    // 60프레임마다 상세한 Culling 결과 출력
-    static int renderFrameCount = 0;
-    renderFrameCount++;
-
-    if (renderFrameCount % 60 == 0)
-    {
-        float frustumCullingRate = (OcclusionStats.TotalPrimitives > 0) ?
-            (float)OcclusionStats.FrustumCulledPrimitives / OcclusionStats.TotalPrimitives * 100.0f : 0.0f;
-        float occlusionCullingRate = (VisiblePrimitives.size() > 0) ?
-            (float)OcclusionStats.OcclusionCulledPrimitives / VisiblePrimitives.size() * 100.0f : 0.0f;
-        float totalCullingRate = (OcclusionStats.TotalPrimitives > 0) ?
-            (float)(OcclusionStats.FrustumCulledPrimitives + OcclusionStats.OcclusionCulledPrimitives) / OcclusionStats.TotalPrimitives * 100.0f : 0.0f;
-
-        UE_LOG("=== Hierarchical Culling Statistics (Frame %d) ===", renderFrameCount);
-        UE_LOG("Total Primitives: %u", OcclusionStats.TotalPrimitives);
-        UE_LOG("After Frustum + Node Occlusion: %u", OcclusionStats.RenderedPrimitives);
-        UE_LOG("Total Culled: %u (%.1f%% reduction)",
-            OcclusionStats.TotalPrimitives - OcclusionStats.RenderedPrimitives,
-            totalCullingRate);
-        UE_LOG("Culling Time: %.2fms", OcclusionStats.OcclusionCullingTimeMs);
-		UE_LOG("LOD0: %u, LOD1: %u, LOD2: %u", lodCounts[0], lodCounts[1], lodCounts[2]);
-        UE_LOG("==============================================");
-    }
 	
 }
 

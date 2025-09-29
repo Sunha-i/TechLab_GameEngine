@@ -132,7 +132,7 @@ public:
 
 	bool IsVisible() const
 	{
-		return CurrentState == EUIWindowState::Visible || CurrentState == EUIWindowState::Maximized;
+		return CurrentState == EUIWindowState::Visible || CurrentState == EUIWindowState::Maximized || CurrentState == EUIWindowState::Minimized;
 	}
 
 	void SetWindowState(EUIWindowState NewState) { CurrentState = NewState; }

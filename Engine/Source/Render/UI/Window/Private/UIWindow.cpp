@@ -221,6 +221,12 @@ void UUIWindow::RenderWindow()
 
 	bool bIsOpen = bIsWindowOpen;
 
+	// 초기 상태가 Minimized인 경우 collapsed 상태로 설정
+	if (Config.InitialState == EUIWindowState::Minimized)
+	{
+		ImGui::SetNextWindowCollapsed(true, ImGuiCond_FirstUseEver);
+	}
+
 	if (ImGui::Begin(Config.WindowTitle.ToString().data(), &bIsOpen, Config.WindowFlags))
 	{
 		// 잘 적용되지 않는 문제로 인해 여러 번 강제 적용 시도

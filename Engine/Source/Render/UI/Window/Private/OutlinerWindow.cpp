@@ -10,6 +10,7 @@ UOutlinerWindow::UOutlinerWindow()
 	Config.DefaultSize = ImVec2(330, 550);
 	Config.DefaultPosition = ImVec2(1565, 33); // 메뉴바만큼 하향 이동
 	Config.MinSize = ImVec2(270, 50);
+	Config.InitialState = EUIWindowState::Minimized; // 기본적으로 축소된 상태로 시작
 	Config.bResizable = true;
 	Config.bMovable = true;
 	Config.bCollapsible = true;

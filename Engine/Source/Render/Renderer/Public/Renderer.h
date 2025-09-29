@@ -118,16 +118,6 @@ public:
 	bool IsOccluded(const FVector& worldMin, const FVector& worldMax, const UCamera* camera) const;
 	bool IsOccluded(const FVector& worldMin, const FVector& worldMax, const UCamera* camera, float expansionFactor) const;
 
-	// 성능 통계 및 디버깅
-	struct FOcclusionCullingStats
-	{
-		uint32 TotalPrimitives = 0;
-		uint32 FrustumCulledPrimitives = 0;
-		uint32 OcclusionCulledPrimitives = 0;
-		uint32 RenderedPrimitives = 0;
-		float OcclusionCullingTimeMs = 0.0f;
-	};
-	mutable FOcclusionCullingStats OcclusionStats;
 
 	// HZB mipLevel 3 캐시 (CPU 메모리)
 	mutable TArray<float> CachedHZBLevel3;
