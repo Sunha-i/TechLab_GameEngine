@@ -181,6 +181,27 @@ public:
 	bool IsCommandBufferEnabled() const;
 
 private:
+	mutable struct FLODStats
+	{
+		uint32 LODUpdatesPerFrame = 0;
+		float LODUpdateTimeMs = 0.0f;
+		uint32 LOD0Count = 0;
+		uint32 LOD1Count = 0;
+		uint32 LOD2Count = 0;
+	} LODStats;
+	// 카메라 위치 캐싱 (성능 최적화)
+	mutable FVector LastFrameCameraPos;
+
+	/**
+	 * @brief 초고속 LOD 업데이트 (SIMD 최적화)
+	 */
+	__forceinline void UpdateLODFast(UStaticMeshComponent* MeshComp, const FVector& CameraPos) const;
+
+	/**
+	 * @brief SIMD를 이용한 4개 객체 동시 LOD 계산
+	 */
+	void UpdateLODsBatchSIMD(UStaticMeshComponent** MeshComps, int Count, const FVector& CameraPos) const;
+
 	UPipeline* Pipeline = nullptr;
 	UDeviceResources* DeviceResources = nullptr;
 	UFontRenderer* FontRenderer = nullptr;

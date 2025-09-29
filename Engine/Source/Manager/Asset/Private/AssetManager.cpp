@@ -203,11 +203,41 @@ void UAssetManager::LoadAllObjStaticMesh()
 			{
 				UE_LOG("Generating LODs for %s", ObjPath.ToString().c_str());
 
-				FStaticMesh* LOD1 = UMeshSimplifier::Simplify(BaseMesh, 0.5f);
-				if(LOD1) LoadedMesh->AddLOD(LOD1);
-
-				FStaticMesh* LOD2 = UMeshSimplifier::Simplify(BaseMesh, 0.25f);
-				if(LOD2) LoadedMesh->AddLOD(LOD2);
+				// LOD 파일 경로 생성 (Data/LOD 폴더에서 미리 만들어진 LOD 파일들 사용)
+				std::filesystem::path MeshPath(ObjPath.ToString());
+				FString BaseName = MeshPath.stem().string();
+				
+				// LOD1 (0.5f) 파일 로드
+				FString LOD1Path = "Data/LOD/" + BaseName + "_lod_050.obj";
+				if (std::filesystem::exists(LOD1Path))
+				{
+					UStaticMesh* LOD1StaticMesh = FObjManager::LoadObjStaticMesh(FName(LOD1Path), Config);
+					if (LOD1StaticMesh && LOD1StaticMesh->IsValid())
+					{
+						FStaticMesh* LOD1 = LOD1StaticMesh->GetLOD(0);
+						if (LOD1) 
+						{
+							LoadedMesh->AddLOD(LOD1);
+							UE_LOG("  -> Loaded LOD1 from: %s", LOD1Path.c_str());
+						}
+					}
+				}
+				
+				// LOD2 (0.25f) 파일 로드
+				FString LOD2Path = "Data/LOD/" + BaseName + "_lod_025.obj";
+				if (std::filesystem::exists(LOD2Path))
+				{
+					UStaticMesh* LOD2StaticMesh = FObjManager::LoadObjStaticMesh(FName(LOD2Path), Config);
+					if (LOD2StaticMesh && LOD2StaticMesh->IsValid())
+					{
+						FStaticMesh* LOD2 = LOD2StaticMesh->GetLOD(0);
+						if (LOD2) 
+						{
+							LoadedMesh->AddLOD(LOD2);
+							UE_LOG("  -> Loaded LOD2 from: %s", LOD2Path.c_str());
+						}
+					}
+				}
 
 				// [DEBUG] Export LOD meshes for external inspection
 				// Set to true to enable LOD export for debugging

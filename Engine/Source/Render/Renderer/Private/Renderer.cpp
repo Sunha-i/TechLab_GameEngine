@@ -21,6 +21,7 @@
 #include "Source/Component/Mesh/Public/StaticMesh.h"
 #include "Render/Spatial/Public/Frustum.h"
 #include "Utility/Public/ScopeCycleCounter.h"
+#include <immintrin.h> 
 
 IMPLEMENT_SINGLETON_CLASS_BASE(URenderer)
 
@@ -424,13 +425,24 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 	}
 	
 	// 렌더링 콜백 함수 - CommandBuffer 사용
-	auto RenderCallback = [&renderedPrimitiveCount, ViewMode, this](UPrimitiveComponent* primitive, const void* context) -> void
+	auto RenderCallback = [&renderedPrimitiveCount, ViewMode, this, InCurrentCamera](UPrimitiveComponent* primitive, const void* context) -> void
 	{
 		if (!primitive) return;
 		if (!primitive->IsVisible())
 		{
 			UE_LOG("Renderer: Primitive %p not visible, skipping render", primitive);
 			return;
+		}
+
+		// LOD 업데이트 추가 (StaticMesh인 경우에만)
+		if (primitive->GetPrimitiveType() == EPrimitiveType::StaticMesh)
+		{
+			UStaticMeshComponent* MeshComp = Cast<UStaticMeshComponent>(primitive);
+			if (MeshComp)
+			{
+				// 초고속 LOD 업데이트 (제곱근 계산 없음!)
+				UpdateLODFast(MeshComp, InCurrentCamera->GetLocation());
+			}
 		}
 
 		// 카운트 증가
@@ -2619,4 +2631,38 @@ void URenderer::EnableCommandBuffer(bool bEnabled) const
 bool URenderer::IsCommandBufferEnabled() const
 {
 	return CommandBuffer ? CommandBuffer->IsEnabled() : false;
+}
+
+__forceinline void URenderer::UpdateLODFast(UStaticMeshComponent* MeshComp, const FVector& CameraPos) const
+{
+	// 거리 제곱 계산 (매우 빠름)
+	const FVector ObjPos = MeshComp->GetRelativeLocation();
+	const float dx = CameraPos.X - ObjPos.X;
+	const float dy = CameraPos.Y - ObjPos.Y;
+	const float dz = CameraPos.Z - ObjPos.Z;
+	const float DistSq = dx * dx + dy * dy + dz * dz;
+
+	// 하드코딩된 임계값으로 초고속 LOD 선택
+	int NewLOD;
+	if (DistSq > 10000.0f)      // 100^2
+		NewLOD = 2;
+	else if (DistSq > 2500.0f)  // 50^2
+		NewLOD = 1;
+	else
+		NewLOD = 0;
+
+	// LOD 변경이 필요할 때만 업데이트
+	if (MeshComp->GetCurrentLODIndex() != NewLOD)
+	{
+		MeshComp->SetCurrentLODIndex(NewLOD);
+
+		// 통계 업데이트
+		LODStats.LODUpdatesPerFrame++;
+		switch (NewLOD)
+		{
+		case 0: LODStats.LOD0Count++; break;
+		case 1: LODStats.LOD1Count++; break;
+		case 2: LODStats.LOD2Count++; break;
+		}
+	}
 }
