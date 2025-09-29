@@ -24,7 +24,7 @@ public:
 	 * @param InFilePath Output file path (should end with .obj)
 	 * @return true if export succeeded, false otherwise
 	 */
-	static bool ExportMesh(const FStaticMesh* InMesh, const FString& InFilePath);
+	static bool ExportMesh(const FStaticMesh* InMesh, const FString& InFilePath, const FString& InMtlName);
 
 	/**
 	 * @brief Exports a specific LOD level of a UStaticMesh to an OBJ file
