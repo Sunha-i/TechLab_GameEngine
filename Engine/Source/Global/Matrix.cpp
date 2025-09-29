@@ -113,6 +113,57 @@ void FMatrix::operator*=(const FMatrix& InOtherMatrix)
 	*this = (*this) * InOtherMatrix;
 }
 
+FMatrix FMatrix::operator*(float Scalar) const
+{
+	FMatrix result;
+	for (int i = 0; i < 4; ++i)
+	{
+		for (int j = 0; j < 4; ++j)
+		{
+			result.Data[i][j] = Data[i][j] * Scalar;
+		}
+	}
+	return result;
+}
+
+void FMatrix::operator*=(float Scalar)
+{
+	for (int i = 0; i < 4; ++i)
+	{
+		for (int j = 0; j < 4; ++j)
+		{
+			Data[i][j] *= Scalar;
+		}
+	}
+}
+
+/**
+* @brief 두 행렬합을 진행한 행렬을 반환하는 연산자 함수
+*/
+FMatrix FMatrix::operator+(const FMatrix& InOtherMatrix) const
+{
+	FMatrix Result;
+	for (int32 i = 0; i < 4; ++i)
+	{
+		for (int32 j = 0; j < 4; ++j)
+		{
+			Result.Data[i][j] = Data[i][j] + InOtherMatrix.Data[i][j];
+		}
+	}
+	return Result;
+}
+
+void FMatrix::operator+=(const FMatrix& InOtherMatrix)
+{
+	for (int32 i = 0; i < 4; ++i)
+	{
+		for (int32 j = 0; j < 4; ++j)
+		{
+			Data[i][j] += InOtherMatrix.Data[i][j];
+		}
+	}
+}
+
 /**
 * @brief Position의 정보를 행렬로 변환하여 제공하는 함수
 */
@@ -305,5 +356,3 @@ FMatrix FMatrix::Transpose() const
 
 	return result;
 }
-
-

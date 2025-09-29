@@ -98,7 +98,7 @@ void UStaticMeshComponentWidget::RenderStaticMeshSelector()
 void UStaticMeshComponentWidget::RenderMaterialSections()
 {
 	UStaticMesh* CurrentMesh = StaticMeshComponent->GetStaticMesh();
-	FStaticMesh* MeshAsset = CurrentMesh->GetStaticMeshAsset();
+	FStaticMesh* MeshAsset = CurrentMesh->GetLOD(0);
 
 	ImGui::Text("Material Slots (%d)", static_cast<int>(MeshAsset->MaterialInfo.size()));
 

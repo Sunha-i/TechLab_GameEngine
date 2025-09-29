@@ -377,10 +377,16 @@
     <ClInclude Include="Source\Utility\Public\ActorTypeMapper.h">
       <DeploymentContent>false</DeploymentContent>
     </ClInclude>
+    <ClInclude Include="Source\Utility\Public\JsonSerializer.h">
+      <DeploymentContent>false</DeploymentContent>
+    </ClInclude>
+    <ClInclude Include="Source\Utility\Public\MeshSimplifier.h">
+      <DeploymentContent>false</DeploymentContent>
+    </ClInclude>
+    <ClInclude Include="Source\Utility\Public\ObjExporter.h" />
     <ClInclude Include="Source\Utility\Public\StaticMeshBVH.h" />
     <ClInclude Include="Source\Utility\Public\SceneBVH.h" />
     <ClInclude Include="Source\Utility\Public\FileDialog.h" />
-    <ClInclude Include="Source\Utility\Public\JsonSerializer.h" />
     <ClInclude Include="Source\Utility\Public\ScopeCycleCounter.h" />
     <ClInclude Include="Source\Utility\Public\ThreadStats.h" />
     <ClInclude Include="Source\Utility\Public\UELogParser.h" />
@@ -523,6 +529,10 @@
     <ClCompile Include="Source\Utility\Private\ActorTypeMapper.cpp">
       <DeploymentContent>false</DeploymentContent>
     </ClCompile>
+    <ClCompile Include="Source\Utility\Private\MeshSimplifier.cpp">
+      <DeploymentContent>false</DeploymentContent>
+    </ClCompile>
+    <ClCompile Include="Source\Utility\Private\ObjExporter.cpp" />
     <ClCompile Include="Source\Utility\Private\StaticMeshBVH.cpp" />
     <ClCompile Include="Source\Utility\Private\SceneBVH.cpp" />
     <ClCompile Include="Source\Utility\Private\FileDialog.cpp" />

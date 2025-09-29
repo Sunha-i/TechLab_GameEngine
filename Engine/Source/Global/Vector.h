@@ -322,6 +322,11 @@ struct FVector4
 		return X * InOtherVector.X + Y * InOtherVector.Y + Z * InOtherVector.Z;
 	}
 
+	float Dot4(const FVector4& InOtherVector) const
+	{
+		return X * InOtherVector.X + Y * InOtherVector.Y + Z * InOtherVector.Z + W * InOtherVector.W;
+	}
+
 	// Constant Vector (definition from UE5)
 	static FVector4 ZeroVector() { return { 0.0f, 0.0f, 0.0f, 1.0f }; }
 	static FVector4 OneVector() { return { 1.0f, 1.0f, 1.0f, 1.0f }; }

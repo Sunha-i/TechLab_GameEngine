@@ -20,10 +20,15 @@ UStaticMeshComponent::UStaticMeshComponent()
 {
 	Type = EPrimitiveType::StaticMesh;
 
+	// Set default LOD distances (squared) - Lowered for testing
+	LODDistancesSquared.push_back(0.0f);      // LOD 0
+	LODDistancesSquared.push_back(50.0f * 50.0f); // LOD 1 starts at 100 units
+	LODDistancesSquared.push_back(100.0f * 100.0f); // LOD 2 starts at 500 units
+
 	FName DefaultObjPath = "Data/Cube/Cube.obj";
 	SetStaticMesh(DefaultObjPath);
 }
-
+  
 UStaticMeshComponent::~UStaticMeshComponent()
 {
 }
@@ -101,24 +106,36 @@ void UStaticMeshComponent::SetStaticMesh(const FName& InObjPath)
 {
 	UAssetManager& AssetManager = UAssetManager::GetInstance();
 
-	UStaticMesh* NewStaticMesh = FObjManager::LoadObjStaticMesh(InObjPath);
+	UStaticMesh* NewStaticMesh = AssetManager.GetStaticMesh(InObjPath);
 
 	if (NewStaticMesh)
 	{
 		StaticMesh = NewStaticMesh;
-
-		Vertices = &(StaticMesh.Get()->GetVertices());
-		VertexBuffer = AssetManager.GetVertexBuffer(InObjPath);
-		NumVertices = Vertices->size();
-
-		Indices = &(StaticMesh.Get()->GetIndices());
-		IndexBuffer = AssetManager.GetIndexBuffer(InObjPath);
-		NumIndices = Indices->size();
+        VertexBuffers = AssetManager.GetVertexBuffers(InObjPath);
+        IndexBuffers = AssetManager.GetIndexBuffers(InObjPath);
 
 		RenderState.CullMode = ECullMode::Back;
 		RenderState.FillMode = EFillMode::Solid;
 		BoundingBox = &AssetManager.GetStaticMeshAABB(InObjPath);
 	}
+}
+
+ID3D11Buffer* UStaticMeshComponent::GetVertexBuffer(int32 LODIndex) const
+{
+    if (VertexBuffers && LODIndex >= 0 && LODIndex < VertexBuffers->size())
+    {
+        return (*VertexBuffers)[LODIndex];
+    }
+    return nullptr;
+}
+
+ID3D11Buffer* UStaticMeshComponent::GetIndexBuffer(int32 LODIndex) const
+{
+    if (IndexBuffers && LODIndex >= 0 && LODIndex < IndexBuffers->size())
+    {
+        return (*IndexBuffers)[LODIndex];
+    }
+    return nullptr;
 }
 
 UMaterial* UStaticMeshComponent::GetMaterial(int32 Index) const
