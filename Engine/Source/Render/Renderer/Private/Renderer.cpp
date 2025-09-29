@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Render/Renderer/Public/Renderer.h"
+#include "Render/Renderer/Public/SimpleCommandBuffer.h"
 #include <chrono>
 #include "Render/Renderer/Public/Pipeline.h"
 #include "Render/FontRenderer/Public/FontRenderer.h"
@@ -20,6 +21,7 @@
 #include "Source/Component/Mesh/Public/StaticMesh.h"
 #include "Render/Spatial/Public/Frustum.h"
 #include "Utility/Public/ScopeCycleCounter.h"
+#include <immintrin.h> 
 
 IMPLEMENT_SINGLETON_CLASS_BASE(URenderer)
 
@@ -32,6 +34,13 @@ void URenderer::Init(HWND InWindowHandle)
 	DeviceResources = new UDeviceResources(InWindowHandle);
 	Pipeline = new UPipeline(GetDeviceContext());
 	ViewportClient = new FViewport();
+	
+	// CommandBuffer 초기화
+	CommandBuffer = new USimpleCommandBuffer();
+	CommandBuffer->Initialize(GetDeviceContext());
+	
+	// 5만개 오브젝트 환경에서 성능 테스트를 위해 CommandBuffer 활성화
+	/*CommandBuffer->SetEnabled(true);*/
 
 	// 래스터라이저 상태 생성
 	CreateRasterizerState();
@@ -63,6 +72,9 @@ void URenderer::Release()
 	ReleaseComputeShader();
 	ReleaseDepthStencilState();
 	ReleaseRasterizerState();
+
+	// CommandBuffer 해제
+	SafeDelete(CommandBuffer);
 
 	SafeDelete(ViewportClient);
 
@@ -418,10 +430,21 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 			return;
 		}
 
+		// LOD 업데이트 추가 (StaticMesh인 경우에만)
+		if (primitive->GetPrimitiveType() == EPrimitiveType::StaticMesh)
+		{
+			UStaticMeshComponent* MeshComp = Cast<UStaticMeshComponent>(primitive);
+			if (MeshComp)
+			{
+				// 초고속 LOD 업데이트 (제곱근 계산 없음!)
+				UpdateLODFast(MeshComp, InCurrentCamera->GetLocation());
+			}
+		}
+
 		// 카운트 증가
 		renderedPrimitiveCount++;
 
-		// 실제 렌더링 로직
+		// 렌더 상태 설정
 		FRenderState RenderState = primitive->GetRenderState();
 		if (ViewMode == EViewModeIndex::VMI_Wireframe)
 		{
@@ -558,8 +581,13 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
         UE_LOG("==============================================");
     }
 
-	// 람다 기반 렌더링에서는 이미 렌더링이 완료됨
-	// VisiblePrimitives 업데이트는 더 이상 필요하지 않음
+	// CommandBuffer에 기록된 모든 명령 실행 (성능 향상의 핀심!)
+	if (CommandBuffer)
+	{
+		CommandBuffer->ExecuteCommands();
+	}
+	
+	// 렌더링 완료 - CommandBuffer가 모든 작업을 배치로 처리했음
 
 	// 람다 기반 렌더링이 이미 수행됨 - 기존 루프는 더 이상 필요하지 않음
 	/*
@@ -915,7 +943,7 @@ ID3D11Buffer* URenderer::CreateIndexBuffer(const void* InIndices, uint32 InByteW
  * @param InWidth 새로운 창 너비
  * @param InHeight 새로운 창 높이
  */
-void URenderer::OnResize(uint32 InWidth, uint32 InHeight) const
+void URenderer::OnResize(uint32 InWidth, uint32 InHeight)
 {
 	// 필수 리소스가 유효하지 않으면 Early Return
 	if (!DeviceResources || !GetDevice() || !GetDeviceContext() || !GetSwapChain())
@@ -947,6 +975,10 @@ void URenderer::OnResize(uint32 InWidth, uint32 InHeight) const
 	ID3D11RenderTargetView* RenderTargetViews[] = { RenderTargetView };
 	GetDeviceContext()->OMSetRenderTargets(1, RenderTargetViews, DeviceResources->GetDepthStencilView());
 	UStatOverlay::GetInstance().OnResize();
+
+	// HZB 리소스 재초기화 (새로운 화면 크기에 맞춤)
+	ReleaseHZBResources();
+	InitializeHZB();
 }
 
 /**
@@ -1805,6 +1837,53 @@ void URenderer::InitializeHZB()
 }
 
 /**
+ * @brief HZB 리소스만 해제하는 함수 (컴퓨트 쉐이더는 유지)
+ */
+void URenderer::ReleaseHZBResources()
+{
+	// Release HZB depth copy
+	if (HZBDepthCopyUAV)
+	{
+		HZBDepthCopyUAV->Release();
+		HZBDepthCopyUAV = nullptr;
+	}
+	if (HZBDepthCopySRV)
+	{
+		HZBDepthCopySRV->Release();
+		HZBDepthCopySRV = nullptr;
+	}
+	if (HZBDepthCopy)
+	{
+		HZBDepthCopy->Release();
+		HZBDepthCopy = nullptr;
+	}
+
+	// Release HZB textures and views
+	for (int i = 0; i < 4; ++i)
+	{
+		if (HZBSRVs[i])
+		{
+			HZBSRVs[i]->Release();
+			HZBSRVs[i] = nullptr;
+		}
+		if (HZBUAVs[i])
+		{
+			HZBUAVs[i]->Release();
+			HZBUAVs[i] = nullptr;
+		}
+		if (HZBTextures[i])
+		{
+			HZBTextures[i]->Release();
+			HZBTextures[i] = nullptr;
+		}
+	}
+
+	// HZB 캐시 무효화
+	bHZBCacheValid = false;
+	CachedHZBLevel3.clear();
+}
+
+/**
  * @brief 깊이 버퍼에서 HZB 생성하는 함수
  */
 void URenderer::GenerateHZB() const
@@ -2067,6 +2146,25 @@ float URenderer::SampleHZBRegionMaxDepth(uint32 mipLevel, uint32 startX, uint32 
 }
 
 /**
+ * @brief SIMD 벡터에서 수평 최대값을 계산하는 헬퍼 함수
+ * @param v 4개 float 값을 담은 __m128 벡터
+ * @return 벡터 내 4개 값 중 최대값
+ */
+__forceinline float HorizontalMax(__m128 v)
+{
+	// [x, y, z, w] -> [z, w, x, y]
+	__m128 temp = _mm_shuffle_ps(v, v, _MM_SHUFFLE(1, 0, 3, 2));
+	// 각 쌍의 최대값: [max(x,z), max(y,w), max(z,x), max(w,y)]
+	__m128 max1 = _mm_max_ps(v, temp);
+	// [max(x,z), max(y,w), max(z,x), max(w,y)] -> [max(y,w), max(x,z), max(w,y), max(z,x)]
+	temp = _mm_shuffle_ps(max1, max1, _MM_SHUFFLE(2, 3, 0, 1));
+	// 최종 최대값: [max(max(x,z),max(y,w)), ...]
+	__m128 max2 = _mm_max_ps(max1, temp);
+	// 첫 번째 요소 추출
+	return _mm_cvtss_f32(max2);
+}
+
+/**
  * @brief 캐시된 HZB 데이터에서 빠른 샘플링 함수 (CPU 기반)
  * @param screenX 스크린 공간 X 좌표 (0~화면너비)
  * @param screenY 스크린 공간 Y 좌표 (0~화면높이)
@@ -2104,19 +2202,54 @@ float URenderer::SampleHZBRect(float screenX, float screenY, float width, float 
 	mipWidth = std::min(mipWidth, CachedHZBWidth - mipX);
 	mipHeight = std::min(mipHeight, CachedHZBHeight - mipY);
 
-	// 캐시된 데이터에서 직접 최대값 찾기 (CPU에서 빠른 처리)
-	float maxDepth = 0.0f;
-	for (uint32 y = mipY; y < mipY + mipHeight; ++y)
+	// 단일 픽셀 빠른 경로
+	if (mipWidth == 1 && mipHeight == 1)
 	{
-		for (uint32 x = mipX; x < mipX + mipWidth; ++x)
+		uint32 index = mipY * CachedHZBWidth + mipX;
+		return CachedHZBLevel3[index];
+	}
+
+	// SIMD로 최적화된 최대값 찾기 (4개씩 동시 처리)
+	float maxDepth = 0.0f;
+	__m128 maxVec = _mm_setzero_ps();
+
+	// 경계 검사 사전 계산으로 루프 내 분기 제거
+	uint32 endY = mipY + mipHeight;
+	uint32 endX = mipX + mipWidth;
+	uint32 simdEndX = endX & ~3u; // 4의 배수로 정렬
+
+	for (uint32 y = mipY; y < endY; ++y)
+	{
+		uint32 rowStart = y * CachedHZBWidth;
+		uint32 x = mipX;
+
+		// 다음 행 프리페칭 (캐시 미스 감소)
+		if (y + 1 < endY)
 		{
-			uint32 index = y * CachedHZBWidth + x;
-			if (index < CachedHZBLevel3.size())
-			{
-				maxDepth = std::max(maxDepth, CachedHZBLevel3[index]);
-			}
+			uint32 nextRowStart = (y + 1) * CachedHZBWidth + mipX;
+			_mm_prefetch(reinterpret_cast<const char*>(&CachedHZBLevel3[nextRowStart]), _MM_HINT_T0);
+		}
+
+		// 4개씩 배치로 처리 (경계 검사 제거)
+		for (; x < simdEndX; x += 4)
+		{
+			uint32 index = rowStart + x;
+			// 사전 계산된 범위 내에서는 경계 검사 불필요
+			__m128 depthVec = _mm_loadu_ps(&CachedHZBLevel3[index]);
+			maxVec = _mm_max_ps(maxVec, depthVec);
+		}
+		
+		// 나머지 처리 (rowStart 재사용)
+		for (; x < endX; ++x)
+		{
+			uint32 index = rowStart + x;
+			maxDepth = std::max(maxDepth, CachedHZBLevel3[index]);
 		}
 	}
+	
+	// SIMD 결과에서 수평 최대값 추출 (최적화된 방법)
+	float simdMax = HorizontalMax(maxVec);
+	maxDepth = std::max(maxDepth, simdMax);
 
 	return maxDepth;
 }
@@ -2379,26 +2512,51 @@ void URenderer::CacheHZBForOcclusion() const
 	// 캐시 배열 크기 조정
 	CachedHZBLevel3.resize(CachedHZBWidth * CachedHZBHeight);
 
-	// 스테이징 텍스처 생성 (전체 mipLevel 3 복사용)
-	D3D11_TEXTURE2D_DESC stagingDesc = {};
-	stagingDesc.Width = CachedHZBWidth;
-	stagingDesc.Height = CachedHZBHeight;
-	stagingDesc.MipLevels = 1;
-	stagingDesc.ArraySize = 1;
-	stagingDesc.Format = DXGI_FORMAT_R32_FLOAT;
-	stagingDesc.SampleDesc.Count = 1;
-	stagingDesc.SampleDesc.Quality = 0;
-	stagingDesc.Usage = D3D11_USAGE_STAGING;
-	stagingDesc.BindFlags = 0;
-	stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-	stagingDesc.MiscFlags = 0;
-
+	// 스테이징 텍스처 재사용 최적화
 	ID3D11Texture2D* stagingTexture = nullptr;
-	HRESULT hr = GetDevice()->CreateTexture2D(&stagingDesc, nullptr, &stagingTexture);
-	if (FAILED(hr))
+	HRESULT hr = S_OK;
+
+	// 기존 스테이징 텍스처가 크기가 맞으면 재사용
+	if (CachedStagingTexture &&
+		CachedStagingWidth == CachedHZBWidth &&
+		CachedStagingHeight == CachedHZBHeight)
 	{
-		bHZBCacheValid = false;
-		return;
+		stagingTexture = CachedStagingTexture;
+	}
+	else
+	{
+		// 기존 텍스처 해제
+		if (CachedStagingTexture)
+		{
+			CachedStagingTexture->Release();
+			CachedStagingTexture = nullptr;
+		}
+
+		// 새 스테이징 텍스처 생성
+		D3D11_TEXTURE2D_DESC stagingDesc = {};
+		stagingDesc.Width = CachedHZBWidth;
+		stagingDesc.Height = CachedHZBHeight;
+		stagingDesc.MipLevels = 1;
+		stagingDesc.ArraySize = 1;
+		stagingDesc.Format = DXGI_FORMAT_R32_FLOAT;
+		stagingDesc.SampleDesc.Count = 1;
+		stagingDesc.SampleDesc.Quality = 0;
+		stagingDesc.Usage = D3D11_USAGE_STAGING;
+		stagingDesc.BindFlags = 0;
+		stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		stagingDesc.MiscFlags = 0;
+
+		hr = GetDevice()->CreateTexture2D(&stagingDesc, nullptr, &stagingTexture);
+		if (FAILED(hr))
+		{
+			bHZBCacheValid = false;
+			return;
+		}
+
+		// 캐시 업데이트
+		CachedStagingTexture = stagingTexture;
+		CachedStagingWidth = CachedHZBWidth;
+		CachedStagingHeight = CachedHZBHeight;
 	}
 
 	// 전체 mipLevel 3 텍스처를 스테이징으로 복사
@@ -2413,14 +2571,20 @@ void URenderer::CacheHZBForOcclusion() const
 		float* sourceData = static_cast<float*>(mappedResource.pData);
 		uint32 sourceRowPitch = mappedResource.RowPitch / sizeof(float);
 
-		// 데이터 복사
-		for (uint32 y = 0; y < CachedHZBHeight; ++y)
+		// 최적화된 메모리 복사
+		if (sourceRowPitch == CachedHZBWidth)
 		{
-			for (uint32 x = 0; x < CachedHZBWidth; ++x)
+			// RowPitch가 정확히 맞으면 한 번에 복사
+			memcpy(CachedHZBLevel3.data(), sourceData, CachedHZBWidth * CachedHZBHeight * sizeof(float));
+		}
+		else
+		{
+			// RowPitch가 다르면 행별로 memcpy
+			for (uint32 y = 0; y < CachedHZBHeight; ++y)
 			{
-				uint32 sourceIndex = y * sourceRowPitch + x;
-				uint32 destIndex = y * CachedHZBWidth + x;
-				CachedHZBLevel3[destIndex] = sourceData[sourceIndex];
+				const float* sourceRow = sourceData + y * sourceRowPitch;
+				float* destRow = CachedHZBLevel3.data() + y * CachedHZBWidth;
+				memcpy(destRow, sourceRow, CachedHZBWidth * sizeof(float));
 			}
 		}
 
@@ -2432,7 +2596,8 @@ void URenderer::CacheHZBForOcclusion() const
 		bHZBCacheValid = false;
 	}
 
-	stagingTexture->Release();
+	// 스테이징 텍스처는 캐시되므로 여기서 해제하지 않음
+	// CachedStagingTexture가 캐시에 보관되어 다음 프레임에서 재사용됨
 }
 
 /**
@@ -2444,4 +2609,67 @@ void URenderer::ReleaseCachedHZB() const
 	bHZBCacheValid = false;
 	CachedHZBWidth = 0;
 	CachedHZBHeight = 0;
+
+	// 캐시된 스테이징 텍스처도 해제
+	if (CachedStagingTexture)
+	{
+		CachedStagingTexture->Release();
+		CachedStagingTexture = nullptr;
+	}
+	CachedStagingWidth = 0;
+	CachedStagingHeight = 0;
+}
+
+/**
+ * @brief CommandBuffer 활성화/비활성화 설정
+ */
+void URenderer::EnableCommandBuffer(bool bEnabled) const
+{
+	if (CommandBuffer)
+	{
+		CommandBuffer->SetEnabled(bEnabled);
+		UE_LOG("CommandBuffer %s", bEnabled ? "Enabled" : "Disabled");
+	}
+}
+
+/**
+ * @brief CommandBuffer 활성화 상태 확인
+ */
+bool URenderer::IsCommandBufferEnabled() const
+{
+	return CommandBuffer ? CommandBuffer->IsEnabled() : false;
+}
+
+__forceinline void URenderer::UpdateLODFast(UStaticMeshComponent* MeshComp, const FVector& CameraPos) const
+{
+	// 거리 제곱 계산 (매우 빠름)
+	const FVector ObjPos = MeshComp->GetRelativeLocation();
+	const float dx = CameraPos.X - ObjPos.X;
+	const float dy = CameraPos.Y - ObjPos.Y;
+	const float dz = CameraPos.Z - ObjPos.Z;
+	const float DistSq = dx * dx + dy * dy + dz * dz;
+
+	// 하드코딩된 임계값으로 초고속 LOD 선택
+	int NewLOD;
+	if (DistSq > 10000.0f)      // 100^2
+		NewLOD = 2;
+	else if (DistSq > 2500.0f)  // 50^2
+		NewLOD = 1;
+	else
+		NewLOD = 0;
+
+	// LOD 변경이 필요할 때만 업데이트
+	if (MeshComp->GetCurrentLODIndex() != NewLOD)
+	{
+		MeshComp->SetCurrentLODIndex(NewLOD);
+
+		// 통계 업데이트
+		LODStats.LODUpdatesPerFrame++;
+		switch (NewLOD)
+		{
+		case 0: LODStats.LOD0Count++; break;
+		case 1: LODStats.LOD1Count++; break;
+		case 2: LODStats.LOD2Count++; break;
+		}
+	}
 }

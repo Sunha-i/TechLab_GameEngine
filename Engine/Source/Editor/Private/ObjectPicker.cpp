@@ -12,6 +12,7 @@
 #include "Component/Mesh/Public/StaticMeshComponent.h"
 #include "Component/Mesh/Public/StaticMesh.h"
 #include "Utility/Public/StaticMeshBVH.h"
+#include "Utility/Public/ScopeCycleCounter.h"
 
 FRay UObjectPicker::GetModelRay(const FRay& Ray, UPrimitiveComponent* Primitive)
 {
@@ -55,6 +56,8 @@ UPrimitiveComponent* UObjectPicker::PickPrimitive(UCamera* InActiveCamera, const
 
 bool UObjectPicker::PickPrimitive(UCamera* InActiveCamera, const FRay& WorldRay, UPrimitiveComponent* Primitive, float* OutDistance)
 {
+	FScopeCycleCounter Counter(GetPickPrimitiveStatId());
+
 	if (!Primitive || Primitive->GetPrimitiveType() == EPrimitiveType::BillBoard)
 	{
 		if (OutDistance)
@@ -65,18 +68,15 @@ bool UObjectPicker::PickPrimitive(UCamera* InActiveCamera, const FRay& WorldRay,
 		return false;
 	}
 
+	// Transform 계산
 	FMatrix ModelMat = Primitive->GetWorldTransformMatrix();
 	FRay ModelRay = GetModelRay(WorldRay, Primitive);
 
 	float Dist = D3D11_FLOAT32_MAX;
 	const bool bHit = IsRayPrimitiveCollided(InActiveCamera, ModelRay, Primitive, ModelMat, &Dist);
-	if (bHit && OutDistance)
+	if (OutDistance)
 	{
-		*OutDistance = Dist;
-	}
-	else if (OutDistance)
-	{
-		*OutDistance = D3D11_FLOAT32_MAX;
+		*OutDistance = bHit ? Dist : D3D11_FLOAT32_MAX;
 	}
 
 	return bHit;

@@ -15,6 +15,7 @@ class UEditor;
 class UFontRenderer;
 class FViewport;
 class UCamera;
+class USimpleCommandBuffer;
 
 /**
  * @brief Rendering Pipeline 전반을 처리하는 클래스
@@ -79,7 +80,7 @@ public:
 	void RenderPrimitiveIndexed(const FEditorPrimitive& InPrimitive, const FRenderState& InRenderState,
 	                            bool bInUseBaseConstantBuffer, uint32 InStride, uint32 InIndexBufferStride);
 
-	void OnResize(uint32 Inwidth = 0, uint32 InHeight = 0) const;
+	void OnResize(uint32 Inwidth = 0, uint32 InHeight = 0);
 
 	// Create function
 	void CreateVertexShaderAndInputLayout(const wstring& InFilePath,
@@ -99,6 +100,7 @@ public:
 
 	// HZB functions
 	void InitializeHZB();
+	void ReleaseHZBResources();
 	void GenerateHZB() const;
 	// HZB 샘플링 함수들 (일반적인 용도)
 	float SampleHZBDepth(uint32 mipLevel, uint32 x, uint32 y) const;
@@ -133,6 +135,11 @@ public:
 	mutable uint32 CachedHZBWidth = 0;
 	mutable uint32 CachedHZBHeight = 0;
 	mutable bool bHZBCacheValid = false;
+
+	// 스테이징 텍스처 캐시 (재사용을 위한)
+	mutable ID3D11Texture2D* CachedStagingTexture = nullptr;
+	mutable uint32 CachedStagingWidth = 0;
+	mutable uint32 CachedStagingHeight = 0;
 
 	// 카메라 움직임 추적
 	mutable FVector LastCameraPosition = FVector::ZeroVector();
@@ -169,10 +176,36 @@ public:
 
 	void SetIsResizing(bool isResizing) { bIsResizing = isResizing; }
 
+	// CommandBuffer 제어 함수들
+	void EnableCommandBuffer(bool bEnabled) const;
+	bool IsCommandBufferEnabled() const;
+
 private:
+	mutable struct FLODStats
+	{
+		uint32 LODUpdatesPerFrame = 0;
+		float LODUpdateTimeMs = 0.0f;
+		uint32 LOD0Count = 0;
+		uint32 LOD1Count = 0;
+		uint32 LOD2Count = 0;
+	} LODStats;
+	// 카메라 위치 캐싱 (성능 최적화)
+	mutable FVector LastFrameCameraPos;
+
+	/**
+	 * @brief 초고속 LOD 업데이트 (SIMD 최적화)
+	 */
+	__forceinline void UpdateLODFast(UStaticMeshComponent* MeshComp, const FVector& CameraPos) const;
+
+	/**
+	 * @brief SIMD를 이용한 4개 객체 동시 LOD 계산
+	 */
+	void UpdateLODsBatchSIMD(UStaticMeshComponent** MeshComps, int Count, const FVector& CameraPos) const;
+
 	UPipeline* Pipeline = nullptr;
 	UDeviceResources* DeviceResources = nullptr;
 	UFontRenderer* FontRenderer = nullptr;
+	USimpleCommandBuffer* CommandBuffer = nullptr;
 	TArray<UPrimitiveComponent*> PrimitiveComponents;
 
 	ID3D11DepthStencilState* DefaultDepthStencilState = nullptr;

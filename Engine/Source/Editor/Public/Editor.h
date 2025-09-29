@@ -61,6 +61,9 @@ private:
 	void PrewarmPicking(ULevel* InLevel, UCamera* InCamera);
 	// BVH를 사용해 피킹 후보를 모으고 최종 Primitive를 반환
 	UPrimitiveComponent* PickPrimitiveUsingBVH(UCamera* InCamera, const FRay& WorldRay, ULevel* InLevel, float* OutDistance);
+	// Precise test helper extracted from PickPrimitiveUsingBVH to improve readability.
+	// Returns true if Prim is hit and updates InOutHitDist with hit distance.
+	bool PreciseTestForPick(UCamera* InCamera, const FRay& WorldRay, UPrimitiveComponent* Prim, float& InOutHitDist, const FVector& RayO, const FVector& RayD);
 
 	// 모든 기즈모 드래그 함수가 ActiveCamera를 받도록 통일
 	FVector GetGizmoDragLocation(UCamera* InActiveCamera, FRay& WorldRay);

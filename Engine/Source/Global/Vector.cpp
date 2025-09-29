@@ -36,27 +36,48 @@ void FVector::operator=(const FVector4& InOther)
 
 
 /**
- * @brief 두 벡터를 더한 새로운 벡터를 반환하는 함수
+ * @brief 두 백터를 더한 새로운 백터를 반환하는 함수 (SIMD 최적화)
  */
 FVector FVector::operator+(const FVector& InOther) const
 {
-	return { X + InOther.X, Y + InOther.Y, Z + InOther.Z };
+	// SIMD를 사용한 최적화
+	__m128 vec1 = _mm_set_ps(0.0f, Z, Y, X);
+	__m128 vec2 = _mm_set_ps(0.0f, InOther.Z, InOther.Y, InOther.X);
+	__m128 result = _mm_add_ps(vec1, vec2);
+	
+	float output[4];
+	_mm_store_ps(output, result);
+	return { output[0], output[1], output[2] };
 }
 
 /**
- * @brief 두 벡터를 뺀 새로운 벡터를 반환하는 함수
+ * @brief 두 백터를 롌 새로운 백터를 반환하는 함수 (SIMD 최적화)
  */
 FVector FVector::operator-(const FVector& InOther) const
 {
-	return { X - InOther.X, Y - InOther.Y, Z - InOther.Z };
+	// SIMD를 사용한 최적화
+	__m128 vec1 = _mm_set_ps(0.0f, Z, Y, X);
+	__m128 vec2 = _mm_set_ps(0.0f, InOther.Z, InOther.Y, InOther.X);
+	__m128 result = _mm_sub_ps(vec1, vec2);
+	
+	float output[4];
+	_mm_store_ps(output, result);
+	return { output[0], output[1], output[2] };
 }
 
 /**
- * @brief 자신의 벡터에서 배율을 곱한 백테를 반환하는 함수
+ * @brief 자신의 백터에서 배율을 곱한 백테를 반환하는 함수 (SIMD 최적화)
  */
 FVector FVector::operator*(const float InRatio) const
 {
-	return { X * InRatio, Y * InRatio, Z * InRatio };
+	// SIMD를 사용한 최적화
+	__m128 vec = _mm_set_ps(0.0f, Z, Y, X);
+	__m128 scalar = _mm_set1_ps(InRatio);
+	__m128 result = _mm_mul_ps(vec, scalar);
+	
+	float output[4];
+	_mm_store_ps(output, result);
+	return { output[0], output[1], output[2] };
 }
 
 /**
@@ -138,26 +159,45 @@ FVector4::FVector4(const FVector4& InOther)
 
 
 /**
- * @brief 두 벡터를 더한 새로운 벡터를 반환하는 함수
+ * @brief 두 백터를 더한 새로운 백터를 반환하는 함수 (SIMD 최적화)
  */
 FVector4 FVector4::operator+(const FVector4& InOtherVector) const
 {
-	return FVector4(
-		X + InOtherVector.X,
-		Y + InOtherVector.Y,
-		Z + InOtherVector.Z,
-		W + InOtherVector.W
-	);
+	// SIMD를 사용한 최적화
+	__m128 vec1 = _mm_set_ps(W, Z, Y, X);
+	__m128 vec2 = _mm_set_ps(InOtherVector.W, InOtherVector.Z, InOtherVector.Y, InOtherVector.X);
+	__m128 result = _mm_add_ps(vec1, vec2);
+	
+	float output[4];
+	_mm_store_ps(output, result);
+	return FVector4(output[0], output[1], output[2], output[3]);
 }
 
 FVector4 FVector4::operator*(const FMatrix& InMatrix) const
 {
+	// SIMD로 최적화된 벡터-행렬 곱셈
+	__m128 vec = _mm_set_ps(W, Z, Y, X);
 	FVector4 Result;
-	Result.X = X * InMatrix.Data[0][0] + Y * InMatrix.Data[1][0] + Z * InMatrix.Data[2][0] + W * InMatrix.Data[3][0];
-	Result.Y = X * InMatrix.Data[0][1] + Y * InMatrix.Data[1][1] + Z * InMatrix.Data[2][1] + W * InMatrix.Data[3][1];
-	Result.Z = X * InMatrix.Data[0][2] + Y * InMatrix.Data[1][2] + Z * InMatrix.Data[2][2] + W * InMatrix.Data[3][2];
-	Result.W = X * InMatrix.Data[0][3] + Y * InMatrix.Data[1][3] + Z * InMatrix.Data[2][3] + W * InMatrix.Data[3][3];
-
+	
+	for (int i = 0; i < 4; ++i)
+	{
+		// 행렬의 각 열을 로드
+		__m128 col = _mm_set_ps(
+			InMatrix.Data[3][i],
+			InMatrix.Data[2][i],
+			InMatrix.Data[1][i],
+			InMatrix.Data[0][i]
+		);
+		
+		// 벡터 내적
+		__m128 mul = _mm_mul_ps(vec, col);
+		__m128 sum = _mm_hadd_ps(mul, mul);
+		sum = _mm_hadd_ps(sum, sum);
+		
+		// 결과 저장
+		reinterpret_cast<float*>(&Result)[i] = _mm_cvtss_f32(sum);
+	}
+	
 	return Result;
 }
 /**

@@ -36,6 +36,9 @@ private:
 	const TArray<uint32>* Idx = nullptr;
 	int32 NumTris = 0;
 
+	// SAH 보조: AABB 표면적
+	static float SurfaceArea(const FAABB& B);
+
 	// 빌드 보조
 	int32 BuildRecursive(int32* TriIndexPtr, int32 Count);
 	FAABB ComputeTriBounds(int32 TriIdx) const;
