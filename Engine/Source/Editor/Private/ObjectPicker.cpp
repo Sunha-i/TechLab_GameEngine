@@ -240,25 +240,16 @@ bool UObjectPicker::IsRayPrimitiveCollided(UCamera* InActiveCamera, const FRay& 
 						FScopeCycleCounter Counter(GetVisitTriangleStatId());
 #endif
 
-						// inline fetch without lambda overhead per-vertex
-						FVector v0, v1, v2;
-						if (IdxPtr)
-						{
-							const int32 i0 = IdxPtr[TriIndex * 3 + 0];
-							const int32 i1 = IdxPtr[TriIndex * 3 + 1];
-							const int32 i2 = IdxPtr[TriIndex * 3 + 2];
-							v0 = VertPtr[i0].Position;
-							v1 = VertPtr[i1].Position;
-							v2 = VertPtr[i2].Position;
-						}
-						else
-						{
-							v0 = VertPtr[TriIndex * 3 + 0].Position;
-							v1 = VertPtr[TriIndex * 3 + 1].Position;
-							v2 = VertPtr[TriIndex * 3 + 2].Position;
-						}
-
+						// fetch triangle data from mesh-level SoA (v0 + edges)
+						FVector v0, e1, e2;
+						MBVH->GetTriV0E1E2(TriIndex, v0, e1, e2);
+						
+						// reconstruct v1/v2 from v0 + edges
+						const FVector v1 = FVector(v0.X + e1.X, v0.Y + e1.Y, v0.Z + e1.Z);
+						const FVector v2 = FVector(v0.X + e2.X, v0.Y + e2.Y, v0.Z + e2.Z);
+						
 						float Dist = LocalBest;
+
 						// Pass precomputed wdLen and wdDotCam to avoid per-hit transforms
 						if (IsRayTriangleCollided(InActiveCamera, ModelRay, v0, v1, v2, wdLen, wdDotCam, &Dist))
 						{

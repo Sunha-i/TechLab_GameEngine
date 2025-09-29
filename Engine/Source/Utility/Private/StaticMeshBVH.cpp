@@ -11,6 +11,13 @@ void FStaticMeshBVH::Clear()
 	Vtx = nullptr;
 	Idx = nullptr;
 	NumTris = 0;
+
+	// clear SoA caches
+	TriV0X.clear(); TriV0Y.clear(); TriV0Z.clear();
+	TriE1X.clear(); TriE1Y.clear(); TriE1Z.clear();
+	TriE2X.clear(); TriE2Y.clear(); TriE2Z.clear();
+	TriCentX.clear(); TriCentY.clear(); TriCentZ.clear();
+	TriRadiusSq.clear();
 }
 
 FAABB FStaticMeshBVH::ComputeTriBounds(int32 TriIdx) const
@@ -288,6 +295,47 @@ void FStaticMeshBVH::Build(const TArray<FNormalVertex>& Vertices, const TArray<u
 	TriRefs.resize(NumTris);
 	for (int32 t = 0; t < NumTris; ++t) TriRefs[t] = { t };
 
+	// --- Build SoA triangle caches (v0, e1, e2, centroid, radius^2) ---
+	EnsureTriSoASize();
+	for (int32 t = 0; t < NumTris; ++t)
+	{
+		auto fetch = [&](int tri, int v)->FVector {
+			if (Idx)
+			{
+				const int32 i = (*Idx)[tri * 3 + v];
+				return (*Vtx)[i].Position;
+			}
+			else
+			{
+				return (*Vtx)[tri * 3 + v].Position;
+			}
+			};
+
+		const FVector v0 = fetch(t, 0);
+		const FVector v1 = fetch(t, 1);
+		const FVector v2 = fetch(t, 2);
+
+		TriV0X[t] = v0.X; TriV0Y[t] = v0.Y; TriV0Z[t] = v0.Z;
+		TriE1X[t] = v1.X - v0.X; TriE1Y[t] = v1.Y - v0.Y; TriE1Z[t] = v1.Z - v0.Z;
+		TriE2X[t] = v2.X - v0.X; TriE2Y[t] = v2.Y - v0.Y; TriE2Z[t] = v2.Z - v0.Z;
+
+		const float cx = (v0.X + v1.X + v2.X) / 3.0f;
+		const float cy = (v0.Y + v1.Y + v2.Y) / 3.0f;
+		const float cz = (v0.Z + v1.Z + v2.Z) / 3.0f;
+		TriCentX[t] = cx; TriCentY[t] = cy; TriCentZ[t] = cz;
+
+		const float dx0 = v0.X - cx, dy0 = v0.Y - cy, dz0 = v0.Z - cz;
+		const float dx1 = v1.X - cx, dy1 = v1.Y - cy, dz1 = v1.Z - cz;
+		const float dx2 = v2.X - cx, dy2 = v2.Y - cy, dz2 = v2.Z - cz;
+		const float r20 = dx0 * dx0 + dy0 * dy0 + dz0 * dz0;
+		const float r21 = dx1 * dx1 + dy1 * dy1 + dz1 * dz1;
+		const float r22 = dx2 * dx2 + dy2 * dy2 + dz2 * dz2;
+		TriRadiusSq[t] = std::max(std::max(r20, r21), r22);
+	}
+
+	TriRefs.resize(NumTris);
+	for (int32 t = 0; t < NumTris; ++t) TriRefs[t] = { t };
+
 	Nodes.reserve(NumTris * 2);
 	// 파티션 인덱스 버퍼(연속 메모리 필요)
 	TArray<int32> Temp; Temp.resize(NumTris);
@@ -329,4 +377,19 @@ bool FStaticMeshBVH::RayIntersectsAABB(const FRayCached& Ray, const FAABB& Box, 
 		if (tmax < tmin) return false;
 	}
 	OutTMin = tmin; OutTMax = tmax; return true;
+}
+
+// NOTE: old std::function overload may remain but the templated version in the header is used.
+
+void FStaticMeshBVH::EnsureTriSoASize() const
+{
+	const size_t N = static_cast<size_t>(NumTris);
+	if (TriV0X.size() != N)
+	{
+		TriV0X.resize(N); TriV0Y.resize(N); TriV0Z.resize(N);
+		TriE1X.resize(N); TriE1Y.resize(N); TriE1Z.resize(N);
+		TriE2X.resize(N); TriE2Y.resize(N); TriE2Z.resize(N);
+		TriCentX.resize(N); TriCentY.resize(N); TriCentZ.resize(N);
+		TriRadiusSq.resize(N);
+	}
 }

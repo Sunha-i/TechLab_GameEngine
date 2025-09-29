@@ -1,6 +1,7 @@
 #pragma once
 #include <functional>
 #include "Physics/Public/AABB.h"
+#include "ScopeCycleCounter.h"
 
 // 정적 메시의 Triangle BVH
 class FStaticMeshBVH
@@ -66,6 +67,22 @@ public:
 	bool IsBuilt() const { return !Nodes.empty(); }
 	void Clear();
 
+	// cheap inline accessors
+	inline void GetTriV0E1E2(int32 TriIdx, FVector& OutV0, FVector& OutE1, FVector& OutE2) const
+	{
+		OutV0.X = TriV0X[TriIdx]; OutV0.Y = TriV0Y[TriIdx]; OutV0.Z = TriV0Z[TriIdx];
+		OutE1.X = TriE1X[TriIdx]; OutE1.Y = TriE1Y[TriIdx]; OutE1.Z = TriE1Z[TriIdx];
+		OutE2.X = TriE2X[TriIdx]; OutE2.Y = TriE2Y[TriIdx]; OutE2.Z = TriE2Z[TriIdx];
+	}
+
+	inline bool GetTriCentroidRadiusSq(int32 TriIdx, FVector& OutCent, float& OutRadiusSq) const
+	{
+		if (TriIdx < 0 || TriIdx >= static_cast<int32>(TriCentX.size())) return false;
+		OutCent.X = TriCentX[TriIdx]; OutCent.Y = TriCentY[TriIdx]; OutCent.Z = TriCentZ[TriIdx];
+		OutRadiusSq = TriRadiusSq[TriIdx];
+		return true;
+	}
+
 private:
 	struct FTriRef { int32 Index; }; // 삼각형 인덱스(0..NumTris-1)
 
@@ -109,4 +126,12 @@ private:
 		C.InvDir[2] = (fabsf(R.Direction.Z) > 1e-8f) ? 1.0f / R.Direction.Z : std::numeric_limits<float>::infinity();
 		return C;
 	}
+
+	mutable TArray<float> TriV0X, TriV0Y, TriV0Z;
+	mutable TArray<float> TriE1X, TriE1Y, TriE1Z;
+	mutable TArray<float> TriE2X, TriE2Y, TriE2Z;
+	mutable TArray<float> TriCentX, TriCentY, TriCentZ;
+	mutable TArray<float> TriRadiusSq;
+
+	void EnsureTriSoASize() const;
 };
