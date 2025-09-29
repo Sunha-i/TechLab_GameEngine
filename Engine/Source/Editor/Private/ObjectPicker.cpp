@@ -199,19 +199,25 @@ void UObjectPicker::PickGizmo(UCamera* InActiveCamera, const FRay& WorldRay, UGi
 // 개별 primitive와 ray 충돌 검사
 bool UObjectPicker::IsRayPrimitiveCollided(UCamera* InActiveCamera, const FRay& ModelRay, UPrimitiveComponent* Primitive, const FMatrix& ModelMatrix, float* ShortestDistance)
 {
-	// StaticMeshComponent이면 Static Mesh BVH 사용 시도
+	const TArray<FNormalVertex>* Vertices = nullptr;
+	const TArray<uint32>* Indices = nullptr;
+
 	if (auto* SMC = Cast<UStaticMeshComponent>(Primitive))
 	{
-		if (UStaticMesh* Mesh = SMC->GetStaticMesh())
-		{
-			if (const FStaticMeshBVH* MBVH = UAssetManager::GetInstance().GetStaticMeshBVH(Mesh))
-			{
-				const TArray<FNormalVertex>* Vertices = Primitive->GetVerticesData();
-				const TArray<uint32>* Indices = Primitive->GetIndicesData();
-				if (!Vertices || Vertices->empty()) return false;
+		UStaticMesh* Mesh = SMC->GetStaticMesh();
+		if (!Mesh || !Mesh->IsValid()) return false;
 
-				bool bHit = false;
-				float LocalBest = *ShortestDistance;
+		// For static meshes, always use LOD 0 for accurate picking
+		Vertices = &Mesh->GetVertices(0);
+		Indices = &Mesh->GetIndices(0);
+
+		// Try to use the mesh's internal BVH for fast picking
+		if (const FStaticMeshBVH* MBVH = UAssetManager::GetInstance().GetStaticMeshBVH(Mesh))
+		{
+			if (!Vertices || Vertices->empty()) return false;
+
+			bool bHit = false;
+			float LocalBest = *ShortestDistance;
 
 				// 모델T 컷오프(있으면 front-to-back 가지치기 강화)
 				float CutoffT = std::numeric_limits<float>::infinity();
@@ -262,16 +268,21 @@ bool UObjectPicker::IsRayPrimitiveCollided(UCamera* InActiveCamera, const FRay& 
 						}
 					});
 
-				return bHit;
-			}
+			return bHit;
 		}
 	}
+    else
+    {
+        // For other primitive types (Cube, Sphere), use the old method
+        Vertices = Primitive->GetVerticesData();
+        Indices = Primitive->GetIndicesData();
+    }
 
-	// 공유 BVH가 없으면 기존 전체-삼각형 검사로 폴백
-	const uint32 NumVertices = Primitive->GetNumVertices();
-	const uint32 NumIndices = Primitive->GetNumIndices();
-	const TArray<FNormalVertex>* Vertices = Primitive->GetVerticesData();
-	const TArray<uint32>* Indices = Primitive->GetIndicesData();
+	// Fallback for non-BVH static meshes or simple primitives
+	if (!Vertices || Vertices->empty()) return false;
+
+	const uint32 NumVertices = Vertices->size();
+	const uint32 NumIndices = Indices ? Indices->size() : 0;
 
 	float Distance = D3D11_FLOAT32_MAX;
 	bool bAnyHit = false;

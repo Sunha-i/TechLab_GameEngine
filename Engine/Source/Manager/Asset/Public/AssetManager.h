@@ -50,9 +50,9 @@ public:
 	const FStaticMeshBVH* GetStaticMeshBVH(const UStaticMesh* InStaticMesh) const;
 
 	ID3D11Buffer* CreateVertexBuffer(TArray<FNormalVertex> InVertices);
-	ID3D11Buffer* GetVertexBuffer(FName InObjPath);
 	ID3D11Buffer* CreateIndexBuffer(TArray<uint32> InIndices);
-	ID3D11Buffer* GetIndexBuffer(FName InObjPath);
+	const TArray<ID3D11Buffer*>* GetVertexBuffers(FName InObjPath) const;
+	const TArray<ID3D11Buffer*>* GetIndexBuffers(FName InObjPath) const;
 
 	// Create Texture
 	static ID3D11ShaderResourceView* CreateTextureFromFile(const path& InFilePath);
@@ -83,8 +83,8 @@ private:
 
 	// StaticMesh Resource
 	TMap<FName, std::unique_ptr<UStaticMesh>> StaticMeshCache;
-	TMap<FName, ID3D11Buffer*> StaticMeshVertexBuffers;
-	TMap<FName, ID3D11Buffer*> StaticMeshIndexBuffers;
+	TMap<FName, TArray<ID3D11Buffer*>> StaticMeshVertexBuffers;
+	TMap<FName, TArray<ID3D11Buffer*>> StaticMeshIndexBuffers;
 
 	// Release Functions
 	void ReleaseAllTextures();

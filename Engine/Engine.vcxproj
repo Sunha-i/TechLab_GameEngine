@@ -337,7 +337,6 @@
     <ClInclude Include="Source\Render\Renderer\Public\DeviceResources.h" />
     <ClInclude Include="Source\Render\Renderer\Public\Pipeline.h" />
     <ClInclude Include="Source\Render\Renderer\Public\Renderer.h" />
-    <ClInclude Include="Source\Render\Renderer\Public\SimpleCommandBuffer.h" />
     <ClInclude Include="Source\Render\Spatial\Public\Frustum.h">
       <DeploymentContent>false</DeploymentContent>
     </ClInclude>
@@ -377,10 +376,16 @@
     <ClInclude Include="Source\Utility\Public\ActorTypeMapper.h">
       <DeploymentContent>false</DeploymentContent>
     </ClInclude>
+    <ClInclude Include="Source\Utility\Public\JsonSerializer.h">
+      <DeploymentContent>false</DeploymentContent>
+    </ClInclude>
+    <ClInclude Include="Source\Utility\Public\MeshSimplifier.h">
+      <DeploymentContent>false</DeploymentContent>
+    </ClInclude>
+    <ClInclude Include="Source\Utility\Public\ObjExporter.h" />
     <ClInclude Include="Source\Utility\Public\StaticMeshBVH.h" />
     <ClInclude Include="Source\Utility\Public\SceneBVH.h" />
     <ClInclude Include="Source\Utility\Public\FileDialog.h" />
-    <ClInclude Include="Source\Utility\Public\JsonSerializer.h" />
     <ClInclude Include="Source\Utility\Public\ScopeCycleCounter.h" />
     <ClInclude Include="Source\Utility\Public\ThreadStats.h" />
     <ClInclude Include="Source\Utility\Public\UELogParser.h" />
@@ -481,7 +486,6 @@
     <ClCompile Include="Source\Render\Renderer\Private\DeviceResources.cpp" />
     <ClCompile Include="Source\Render\Renderer\Private\Pipeline.cpp" />
     <ClCompile Include="Source\Render\Renderer\Private\Renderer.cpp" />
-    <ClCompile Include="Source\Render\Renderer\Private\SimpleCommandBuffer.cpp" />
     <ClCompile Include="Source\Render\FontRenderer\Private\FontRenderer.cpp" />
     <ClCompile Include="Source\Render\Spatial\Private\Frustum.cpp">
       <DeploymentContent>false</DeploymentContent>
@@ -523,6 +527,10 @@
     <ClCompile Include="Source\Utility\Private\ActorTypeMapper.cpp">
       <DeploymentContent>false</DeploymentContent>
     </ClCompile>
+    <ClCompile Include="Source\Utility\Private\MeshSimplifier.cpp">
+      <DeploymentContent>false</DeploymentContent>
+    </ClCompile>
+    <ClCompile Include="Source\Utility\Private\ObjExporter.cpp" />
     <ClCompile Include="Source\Utility\Private\StaticMeshBVH.cpp" />
     <ClCompile Include="Source\Utility\Private\SceneBVH.cpp" />
     <ClCompile Include="Source\Utility\Private\FileDialog.cpp" />

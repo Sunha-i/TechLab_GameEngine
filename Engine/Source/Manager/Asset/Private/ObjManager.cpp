@@ -8,9 +8,6 @@
 #include "Texture/Public/Texture.h"
 #include <filesystem>
 
-// static 멤버 변수의 실체를 정의(메모리 할당)합니다.
-TMap<FName, std::unique_ptr<FStaticMesh>> FObjManager::ObjFStaticMeshMap;
-
 /** @brief: Vertex Key for creating index buffer */
 using VertexKey = std::tuple<size_t, size_t, size_t>;
 
@@ -33,11 +30,8 @@ struct VertexKeyHash
 /** @todo: std::filesystem으로 변경 */
 FStaticMesh* FObjManager::LoadObjStaticMeshAsset(const FName& PathFileName, const FObjImporter::Configuration& Config)
 {
-	auto Iter = ObjFStaticMeshMap.find(PathFileName);
-	if (Iter != ObjFStaticMeshMap.end())
-	{
-		return Iter->second.get();
-	}
+	// This function no longer caches. It creates a new FStaticMesh and returns it.
+	// The caller is now responsible for this memory.
 
 	/** #1. '.obj' 파일로부터 오브젝트 정보를 로드 */
 	FObjInfo ObjInfo;
@@ -47,12 +41,13 @@ FStaticMesh* FObjManager::LoadObjStaticMeshAsset(const FName& PathFileName, cons
 		return nullptr;
 	}
 
-	auto StaticMesh = std::make_unique<FStaticMesh>();
+	FStaticMesh* StaticMesh = new FStaticMesh();
 	StaticMesh->PathFileName = PathFileName;
 
 	if (ObjInfo.ObjectInfoList.size() == 0)
 	{
 		UE_LOG_ERROR("오브젝트 정보를 찾을 수 없습니다");
+        delete StaticMesh;
 		return nullptr;
 	}
 
@@ -172,9 +167,7 @@ FStaticMesh* FObjManager::LoadObjStaticMeshAsset(const FName& PathFileName, cons
 		}
 	}
 
-	ObjFStaticMeshMap.emplace(PathFileName, std::move(StaticMesh));
-
-	return ObjFStaticMeshMap[PathFileName].get();
+	return StaticMesh;
 }
 
 /**
@@ -274,7 +267,7 @@ UStaticMesh* FObjManager::LoadObjStaticMesh(const FName& PathFileName, const FOb
 	if (StaticMeshAsset)
 	{
 		UStaticMesh* StaticMesh = new UStaticMesh();
-		StaticMesh->SetStaticMeshAsset(StaticMeshAsset);
+		StaticMesh->AddLOD(StaticMeshAsset); // Add the base mesh as LOD 0
 
 		// MTL 정보를 바탕으로 재질 객체 생성
 		CreateMaterialsFromMTL(StaticMesh, StaticMeshAsset, PathFileName);

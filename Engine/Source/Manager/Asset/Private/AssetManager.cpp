@@ -9,6 +9,8 @@
 #include "Texture/Public/TextureRenderProxy.h"
 #include "Texture/Public/Texture.h"
 #include "Manager/Asset/Public/ObjManager.h"
+#include "Utility/Public/MeshSimplifier.h"
+#include "Utility/Public/ObjExporter.h"
 
 IMPLEMENT_SINGLETON_CLASS_BASE(UAssetManager)
 
@@ -127,14 +129,20 @@ void UAssetManager::Release()
 		URenderer::GetInstance().ReleaseIndexBuffer(Pair.second);
 	}
 
-	for (auto& Pair : StaticMeshVertexBuffers)
-	{
-		URenderer::GetInstance().ReleaseVertexBuffer(Pair.second);
-	}
-	for (auto& Pair : StaticMeshIndexBuffers)
-	{
-		URenderer::GetInstance().ReleaseIndexBuffer(Pair.second);
-	}
+    for (auto& Pair : StaticMeshVertexBuffers)
+    {
+        for (ID3D11Buffer* Buffer : Pair.second)
+        {
+            if(Buffer) Buffer->Release();
+        }
+    }
+    for (auto& Pair : StaticMeshIndexBuffers)
+    {
+        for (ID3D11Buffer* Buffer : Pair.second)
+        {
+            if(Buffer) Buffer->Release();
+        }
+    }
 
 	StaticMeshBVHs.clear();
 	StaticMeshCache.clear();	// unique ptr 이라서 자동으로 해제됨
@@ -180,28 +188,107 @@ void UAssetManager::LoadAllObjStaticMesh()
 	Config.bUVToUEBasis = true;
 	Config.bPositionToUEBasis = true;
 
-	// 범위 기반 for문을 사용하여 배열의 모든 요소를 순회합니다.
 	for (const FName& ObjPath : ObjList)
 	{
-		// FObjManager가 UStaticMesh 포인터를 반환한다고 가정합니다.
+		//UE_LOG("Processing Mesh: %s", ObjPath.ToString().c_str());
 		UStaticMesh* LoadedMesh = FObjManager::LoadObjStaticMesh(ObjPath, Config);
 
-		// 로드에 성공했는지 확인합니다.
-		if (LoadedMesh)
+		if (LoadedMesh && LoadedMesh->IsValid())
 		{
-			// StaticMesh 캐시/버퍼 생성
-			StaticMeshCache.emplace(ObjPath, LoadedMesh);
-			StaticMeshVertexBuffers.emplace(ObjPath, CreateVertexBuffer(LoadedMesh->GetVertices()));
-			StaticMeshIndexBuffers.emplace(ObjPath, CreateIndexBuffer(LoadedMesh->GetIndices()));
+			//UE_LOG("  -> Loaded UStaticMesh asset with path: %s (Addr: 0x%p)", LoadedMesh->GetAssetPathFileName().ToString().c_str(), (void*)LoadedMesh);
 
-			// Static Mesh BVH 사전 빌드
+			// 1. Generate LOD data using MeshSimplifier
+			FStaticMesh* BaseMesh = LoadedMesh->GetLOD(0);
+			if (BaseMesh && BaseMesh->Indices.size() > 200) // Don't simplify very small meshes
+			{
+				UE_LOG("Generating LODs for %s", ObjPath.ToString().c_str());
+
+				// LOD 파일 경로 생성 (Data/LOD 폴더에서 미리 만들어진 LOD 파일들 사용)
+				std::filesystem::path MeshPath(ObjPath.ToString());
+				FString BaseName = MeshPath.stem().string();
+				
+				// LOD1 (0.5f) 파일 로드
+				FString LOD1Path = "Data/LOD/" + BaseName + "_lod_050.obj";
+				if (std::filesystem::exists(LOD1Path))
+				{
+					UStaticMesh* LOD1StaticMesh = FObjManager::LoadObjStaticMesh(FName(LOD1Path), Config);
+					if (LOD1StaticMesh && LOD1StaticMesh->IsValid())
+					{
+						FStaticMesh* LOD1 = LOD1StaticMesh->GetLOD(0);
+						if (LOD1) 
+						{
+							LoadedMesh->AddLOD(LOD1);
+							UE_LOG("  -> Loaded LOD1 from: %s", LOD1Path.c_str());
+						}
+					}
+				}
+				
+				// LOD2 (0.25f) 파일 로드
+				FString LOD2Path = "Data/LOD/" + BaseName + "_lod_025.obj";
+				if (std::filesystem::exists(LOD2Path))
+				{
+					UStaticMesh* LOD2StaticMesh = FObjManager::LoadObjStaticMesh(FName(LOD2Path), Config);
+					if (LOD2StaticMesh && LOD2StaticMesh->IsValid())
+					{
+						FStaticMesh* LOD2 = LOD2StaticMesh->GetLOD(0);
+						if (LOD2) 
+						{
+							LoadedMesh->AddLOD(LOD2);
+							UE_LOG("  -> Loaded LOD2 from: %s", LOD2Path.c_str());
+						}
+					}
+				}
+
+				// [DEBUG] Export LOD meshes for external inspection
+				// Set to true to enable LOD export for debugging
+				const bool bExportLODsForDebugging = true;
+				if (bExportLODsForDebugging)
+				{
+					// Create export directory
+					FString ExportDir = "LOD_Debug/";
+
+					// Get base filename without extension for naming
+					std::filesystem::path MeshPath(ObjPath.ToString());
+					FString BaseName = MeshPath.stem().string();
+					FString ExportBasePath = ExportDir + BaseName;
+
+					// Export all LOD levels
+					int32 ExportedLODs = UObjExporter::ExportAllLODs(LoadedMesh, ExportBasePath);
+					if (ExportedLODs > 0)
+					{
+						UE_LOG("  -> Exported %d LOD levels for debugging to: %s", ExportedLODs, ExportDir.c_str());
+					}
+				}
+			}
+
+            // 2. Create GPU buffers for all generated LOD levels
+            TArray<ID3D11Buffer*> VBs;
+            TArray<ID3D11Buffer*> IBs;
+            for (int32 i = 0; i < LoadedMesh->GetNumLODs(); ++i)
+            {
+                FStaticMesh* LODData = LoadedMesh->GetLOD(i);
+                if (LODData)
+                {
+                    VBs.push_back(CreateVertexBuffer(LODData->Vertices));
+                    IBs.push_back(CreateIndexBuffer(LODData->Indices));
+                }
+            }
+
+            // 3. Store the buffer arrays in the AssetManager's maps
+            StaticMeshVertexBuffers.emplace(ObjPath, VBs);
+            StaticMeshIndexBuffers.emplace(ObjPath, IBs);
+
+			// 4. Cache the UStaticMesh asset itself
+            StaticMeshCache.emplace(ObjPath, LoadedMesh);
+			UE_LOG("  -> Cached asset 0x%p under key '%s'", (void*)LoadedMesh, ObjPath.ToString().c_str());
+
+			// 5. Build BVH for the base mesh
 			FStaticMeshBVH StaticMeshBVH;
-			StaticMeshBVH.Build(LoadedMesh->GetVertices(), &LoadedMesh->GetIndices());
+			StaticMeshBVH.Build(LoadedMesh->GetVertices(0), &LoadedMesh->GetIndices(0));
 			StaticMeshBVHs.emplace(ObjPath, std::move(StaticMeshBVH));
 		}
 	}
 }
-
 bool UAssetManager::HasStaticMesh(const FName& InFilePath) const
 {
 	return StaticMeshCache.find(InFilePath) != StaticMeshCache.end();
@@ -232,20 +319,24 @@ const FStaticMeshBVH* UAssetManager::GetStaticMeshBVH(const UStaticMesh* Mesh) c
 	return (It != StaticMeshBVHs.end()) ? &It->second : nullptr;
 }
 
-ID3D11Buffer* UAssetManager::GetVertexBuffer(FName InObjPath)
+const TArray<ID3D11Buffer*>* UAssetManager::GetVertexBuffers(FName InObjPath) const
 {
-	if (StaticMeshVertexBuffers.count(InObjPath))
-	{
-		return StaticMeshVertexBuffers[InObjPath];
-	}
+    auto it = StaticMeshVertexBuffers.find(InObjPath);
+    if (it != StaticMeshVertexBuffers.end())
+    {
+        return &it->second;
+    }
+    return nullptr;
 }
 
-ID3D11Buffer* UAssetManager::GetIndexBuffer(FName InObjPath)
+const TArray<ID3D11Buffer*>* UAssetManager::GetIndexBuffers(FName InObjPath) const
 {
-	if (StaticMeshIndexBuffers.count(InObjPath))
-	{
-		return StaticMeshIndexBuffers[InObjPath];
-	}
+    auto it = StaticMeshIndexBuffers.find(InObjPath);
+    if (it != StaticMeshIndexBuffers.end())
+    {
+        return &it->second;
+    }
+    return nullptr;
 }
 
 ID3D11Buffer* UAssetManager::CreateVertexBuffer(TArray<FNormalVertex> InVertices)
