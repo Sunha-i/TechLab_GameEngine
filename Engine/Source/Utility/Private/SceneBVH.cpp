@@ -26,13 +26,6 @@ void FSceneBVH::Clear()
 	NodeMaxX.clear(); NodeMaxY.clear(); NodeMaxZ.clear();
 }
 
-bool FSceneBVH::TraverseFrontToBackFirstHit(const FRay& Ray, float& InOutBestDist, UPrimitiveComponent*& OutHit, const std::function<bool(UPrimitiveComponent*, float&)>& PreciseTest) const
-{
-	// 템플릿 오버로드로 위임(람다 캡쳐 비용만, std::function 호출 오버헤드 제거)
-	return TraverseFrontToBackFirstHit(Ray, InOutBestDist, OutHit,
-		[&](UPrimitiveComponent* P, float& D) -> bool { return PreciseTest(P, D); });
-}
-
 void FSceneBVH::Build(const TArray<UPrimitiveComponent*>& InPrimitives)
 {
 	// 초기화 + 입력 보관
@@ -87,6 +80,13 @@ void FSceneBVH::Build(const TArray<UPrimitiveComponent*>& InPrimitives)
 		PrimCentX[I] = (MinW.X + MaxW.X) * 0.5f;
 		PrimCentY[I] = (MinW.Y + MaxW.Y) * 0.5f;
 		PrimCentZ[I] = (MinW.Z + MaxW.Z) * 0.5f;
+		// compute radius^2 using (Max - Cent) vector (no sqrt)
+		{
+			const float ex = PrimMaxX[I] - PrimCentX[I];
+			const float ey = PrimMaxY[I] - PrimCentY[I];
+			const float ez = PrimMaxZ[I] - PrimCentZ[I];
+			PrimSphereRadiusSq[I] = ex * ex + ey * ey + ez * ez;
+		}
 	}
 
 	// 노드/부모 캐시 예약 후 재귀 빌드 시작
@@ -312,6 +312,13 @@ void FSceneBVH::Refit()
 		PrimCentX[I] = (MinW.X + MaxW.X) * 0.5f;
 		PrimCentY[I] = (MinW.Y + MaxW.Y) * 0.5f;
 		PrimCentZ[I] = (MinW.Z + MaxW.Z) * 0.5f;
+		// update radius^2
+		{
+			const float ex = PrimMaxX[I] - PrimCentX[I];
+			const float ey = PrimMaxY[I] - PrimCentY[I];
+			const float ez = PrimMaxZ[I] - PrimCentZ[I];
+			PrimSphereRadiusSq[I] = ex * ex + ey * ey + ez * ez;
+		}
 	}
 	RefitNode(0);
 
@@ -367,6 +374,13 @@ void FSceneBVH::RefitDirty(const TArray<int64>& DirtyPrimIndices)
 		PrimCentX[PrimIdx] = (MinW.X + MaxW.X) * 0.5f;
 		PrimCentY[PrimIdx] = (MinW.Y + MaxW.Y) * 0.5f;
 		PrimCentZ[PrimIdx] = (MinW.Z + MaxW.Z) * 0.5f;
+		// update radius^2
+		{
+			const float ex = PrimMaxX[PrimIdx] - PrimCentX[PrimIdx];
+			const float ey = PrimMaxY[PrimIdx] - PrimCentY[PrimIdx];
+			const float ez = PrimMaxZ[PrimIdx] - PrimCentZ[PrimIdx];
+			PrimSphereRadiusSq[PrimIdx] = ex * ex + ey * ey + ez * ez;
+		}
 	}
 
 	// rest unchanged (compute leaves and parents)
@@ -474,6 +488,7 @@ void FSceneBVH::EnsurePrimSoASize() const
 		PrimMinX.resize(N); PrimMinY.resize(N); PrimMinZ.resize(N);
 		PrimMaxX.resize(N); PrimMaxY.resize(N); PrimMaxZ.resize(N);
 		PrimCentX.resize(N); PrimCentY.resize(N); PrimCentZ.resize(N);
+		PrimSphereRadiusSq.resize(N);
 	}
 }
 
@@ -748,5 +763,37 @@ bool FSceneBVH::RayIntersectsAABB_NodeIndex(const FRayCached& Ray, int64 NodeIdx
 	}
 	OutTMin = TMin;
 	OutTMax = TMax;
+	return true;
+}
+
+bool FSceneBVH::GetPrimBounds(UPrimitiveComponent* Prim, FAABB& OutBounds) const
+{
+	if (!Prim)
+	{
+		return false;
+	}
+
+	auto It = PrimIndexMap.find(Prim);
+	if (It == PrimIndexMap.end())
+	{
+		return false;
+	}
+	
+	const int64 Index = It->second;
+	if (Index < 0 || Index >= static_cast<int64>(PrimBounds.size()))
+	{
+		return false;
+	}
+	
+	OutBounds = PrimBounds[Index];
+	return true;
+}
+
+bool FSceneBVH::GetPrimSphereByIndex(int64 PrimIdx, FVector& OutCenter, float& OutRadiusSq) const
+{
+	if (PrimIdx < 0 || PrimIdx >= static_cast<int64>(PrimCentX.size()))
+		return false;
+	OutCenter = FVector(PrimCentX[PrimIdx], PrimCentY[PrimIdx], PrimCentZ[PrimIdx]);
+	OutRadiusSq = PrimSphereRadiusSq[PrimIdx];
 	return true;
 }

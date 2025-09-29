@@ -676,10 +676,10 @@ void UEditor::PrewarmPicking(ULevel* InLevel, UCamera* InCamera)
 	const float DirLen = RayD.Length();
 	if (DirLen > 1e-8f) RayD *= (1.0f / DirLen);
 
-	// 좁은단계까지 실제 경로 워밍(결과는 무시)
-	auto PreciseTest = [&](UPrimitiveComponent* Prim, float& InOutHitDist) -> bool
+	// Narrow-phase warm: use new visitor signature (Prim, PrimIdx, PTMin, InOutDist)
+	auto PreciseTest = [&](UPrimitiveComponent* Prim, int64 PrimIdx, float PrimPTMin, float& InOutHitDist) -> bool
 		{
-			return PreciseTestForPick(InCamera, Ray, Prim, InOutHitDist, RayO, RayD);
+			return PreciseTestForPick(InCamera, Ray, Prim, PrimIdx, PrimPTMin, InOutHitDist, RayO, RayD);
 		};
 
 	SceneBVH.TraverseFrontToBackFirstHit(Ray, BestDist, BestPrim, PreciseTest);
@@ -689,20 +689,20 @@ void UEditor::PrewarmPicking(ULevel* InLevel, UCamera* InCamera)
 
 UPrimitiveComponent* UEditor::PickPrimitiveUsingBVH(UCamera* InCamera, const FRay& WorldRay, ULevel* InLevel, float* OutDistance)
 {
-	// front-to-back 트래버설 중에 바로 정밀 검사
+	// front-to-back traversal with early precise tests
 	float BestDist = std::numeric_limits<float>::infinity();
 	UPrimitiveComponent* BestPrim = nullptr;
 
-	// Precompute values used by per-primitive test to reduce repeated work
+	// Precompute reusable values to reduce per-primitive overhead
 	const FVector RayO{ WorldRay.Origin.X, WorldRay.Origin.Y, WorldRay.Origin.Z };
 	FVector RayD{ WorldRay.Direction.X, WorldRay.Direction.Y, WorldRay.Direction.Z };
 	const float DirLen = RayD.Length();
 	if (DirLen > 1e-8f) RayD *= (1.0f / DirLen); // normalize once
 
-	// Thin wrapper lambda that forwards to extracted helper
-	auto PreciseTest = [&](UPrimitiveComponent* Prim, float& InOutHitDist) -> bool
+	// Thin wrapper lambda matching new visitor signature (Prim, PrimIdx, PTMin, InOutHitDist)
+	auto PreciseTest = [&](UPrimitiveComponent* Prim, int64 PrimIdx, float PrimPTMin, float& InOutHitDist) -> bool
 		{
-			return PreciseTestForPick(InCamera, WorldRay, Prim, InOutHitDist, RayO, RayD);
+			return PreciseTestForPick(InCamera, WorldRay, Prim, PrimIdx, PrimPTMin, InOutHitDist, RayO, RayD);
 		};
 
 	SceneBVH.TraverseFrontToBackFirstHit(WorldRay, BestDist, BestPrim, PreciseTest);
@@ -715,47 +715,49 @@ UPrimitiveComponent* UEditor::PickPrimitiveUsingBVH(UCamera* InCamera, const FRa
 	return BestPrim;
 }
 
-bool UEditor::PreciseTestForPick(UCamera* InCamera, const FRay& WorldRay, UPrimitiveComponent* Prim,
+bool UEditor::PreciseTestForPick(UCamera* InCamera, const FRay& WorldRay, UPrimitiveComponent* Prim, int64 PrimIndex, float PrimPTMin,
 	float& InOutHitDist, const FVector& RayO, const FVector& RayD)
 {
 	FScopeCycleCounter Counter(GetPickPrimitiveStatId());
 
-	// 1) 아주 저비용의 월드-스페어(또는 tight AABB 중심 반지름) 테스트로 대부분의 후보를 걸러냄
-	FVector WorldMin, WorldMax;
-	Prim->GetWorldAABB(WorldMin, WorldMax); // 기존 API 사용 (동작 보존)
-
-	// 중심과 반지름 계산(cheap)
-	const FVector Center{ (WorldMin.X + WorldMax.X) * 0.5f, (WorldMin.Y + WorldMax.Y) * 0.5f, (WorldMin.Z + WorldMax.Z) * 0.5f };
-	const FVector Ext = FVector{ WorldMax.X - Center.X, WorldMax.Y - Center.Y, WorldMax.Z - Center.Z };
-	const float Radius = Ext.Length(); // AABB의 반대편 코너까지의 거리: 보수적인 반지름
-
-	// Ray-sphere intersection (WorldRay는 정규화된 Direction을 가정)
-	const FVector L = RayO - Center;
-	const float b = RayD.Dot(L);
-	const float c = L.Dot(L) - Radius * Radius;
-	const float disc = b * b - c;
-	if (disc < 0.0f)
-	{
-		return false; // 스페어 미교차 -> 빠르게 탈락
-	}
-
-	// 근 중 유효한 t (거리)를 구함(양수)
-	const float sqrtD = sqrtf(disc);
-	const float t0 = -b - sqrtD;
-	const float t1 = -b + sqrtD;
-	float t = (t0 >= 0.0f) ? t0 : ((t1 >= 0.0f) ? t1 : -1.0f);
-	if (t < 0.0f)
+	// 1) BVH-provided conservative TMin early-out (already present)
+	if (PrimPTMin >= InOutHitDist)
 	{
 		return false;
 	}
 
-	// 이미 알고 있는 현재 best보다 멀면 정밀 검사 불필요
-	if (t >= InOutHitDist)
-	{
-		return false;
-	}
+	// 2) Extremely cheap rejects to avoid heavy work:
+	if (!Prim) return false;
+	if (!Prim->IsVisible()) return false;
+	if (Prim->ShouldCullForOcclusion()) return false;
 
-	// 2) 스페어 테스트를 통과하면 실제(무거운) 정밀 검사 수행 — ObjectPicker 사용
+	// 3) Very cheap sphere reject using BVH SoA (no map lookup)
+	FVector PrimCenter;
+	float PrimRadiusSq = 0.0f;
+	if (SceneBVH.GetPrimSphereByIndex(PrimIndex, PrimCenter, PrimRadiusSq))
+	{
+		// Ray-sphere test in world space using precomputed radius^2 (avoid sqrt)
+		const FVector L = RayO - PrimCenter;
+		const float b = RayD.Dot(L);
+		const float c = L.Dot(L) - PrimRadiusSq;
+		const float disc = b * b - c;
+		if (disc < 0.0f)
+		{
+			return false; // sphere miss -> reject
+		}
+
+		const float sqrtD = sqrtf(disc);
+		const float t0 = -b - sqrtD;
+		const float t1 = -b + sqrtD;
+		float t = (t0 >= 0.0f) ? t0 : ((t1 >= 0.0f) ? t1 : -1.0f);
+		if (t < 0.0f) return false;
+
+		// If conservative t is already >= current best, skip heavy test.
+		if (t >= InOutHitDist) return false;
+	}
+	// else: no sphere data available -> fall through to heavy test
+
+	// 4) Heavy precise test
 	float Dist = InOutHitDist;
 	if (ObjectPicker.PickPrimitive(InCamera, WorldRay, Prim, &Dist) && Dist < InOutHitDist)
 	{
