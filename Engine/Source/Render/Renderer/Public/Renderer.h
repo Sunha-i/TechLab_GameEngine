@@ -136,6 +136,11 @@ public:
 	mutable uint32 CachedHZBHeight = 0;
 	mutable bool bHZBCacheValid = false;
 
+	// 스테이징 텍스처 캐시 (재사용을 위한)
+	mutable ID3D11Texture2D* CachedStagingTexture = nullptr;
+	mutable uint32 CachedStagingWidth = 0;
+	mutable uint32 CachedStagingHeight = 0;
+
 	// 카메라 움직임 추적
 	mutable FVector LastCameraPosition = FVector::ZeroVector();
 	mutable FVector LastCameraRotation = FVector::ZeroVector();
