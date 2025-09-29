@@ -15,6 +15,9 @@ public:
 	struct FSimplifyVertex
 	{
 		FVector Position;
+		FVector Normal;
+		FVector4 Color;
+		FVector2 TexCoord;
 		FMatrix Quadric;
 		bool bIsActive = true;
 	};

@@ -3,6 +3,7 @@
 #include "Core/Public/Object.h"
 #include "Global/Types.h"
 #include "Global/CoreTypes.h"
+#include "Component/Mesh/Public/StaticMesh.h" // For FMeshSection
 
 struct FStaticMesh;
 class UStaticMesh;
@@ -53,4 +54,9 @@ private:
 	 * @brief Internal helper to write face data to OBJ format
 	 */
 	static void WriteFaceData(std::ofstream& OutFile, const TArray<uint32>& InIndices);
+
+	/**
+	 * @brief Internal helper to write face data with material groups to OBJ format
+	 */
+	static void WriteFaceDataWithMaterials(std::ofstream& OutFile, const TArray<uint32>& InIndices, const TArray<FMeshSection>& InSections);
 };
