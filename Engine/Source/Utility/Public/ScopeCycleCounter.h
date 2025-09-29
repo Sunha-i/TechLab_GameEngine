@@ -36,8 +36,17 @@ extern char GStat_SceneBVHTraverse_Tag;
 TStatId GetSceneBVHTraverseStatId();
 extern char GStat_StaticMeshBVHTraverse_Tag;
 TStatId GetStaticMeshBVHTraverseStatId();
-TStatId GetCullingStatId();
 extern char GStat_Culling_Tag;
+TStatId GetCullingStatId();
+extern char GStat_VisitTriangle_Tag;
+TStatId GetVisitTriangleStatId();
+
+/*---------------------------------*
+ *        통계 활성화 매크로         *
+ *---------------------------------*/
+
+// BVH 통계 활성화 매크로
+// #define ENABLE_BVH_STATS
 
 /*---------------------------------*/
 

@@ -718,7 +718,9 @@ UPrimitiveComponent* UEditor::PickPrimitiveUsingBVH(UCamera* InCamera, const FRa
 bool UEditor::PreciseTestForPick(UCamera* InCamera, const FRay& WorldRay, UPrimitiveComponent* Prim, int64 PrimIndex, float PrimPTMin,
 	float& InOutHitDist, const FVector& RayO, const FVector& RayD)
 {
+#ifdef ENABLE_BVH_STATS
 	FScopeCycleCounter Counter(GetPickPrimitiveStatId());
+#endif
 
 	// 1) BVH-provided conservative TMin early-out (already present)
 	if (PrimPTMin >= InOutHitDist)

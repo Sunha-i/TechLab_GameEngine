@@ -92,6 +92,13 @@ TStatId GetCullingStatId()
 	return TStatId(&GStat_Culling_Tag, FName("Culling"));
 }
 
+char GStat_VisitTriangle_Tag = 0;
+
+TStatId GetVisitTriangleStatId()
+{
+	return TStatId(&GStat_VisitTriangle_Tag, FName("VisitTriangle"));
+}
+
 /*---------------------------------*/
 
 // FScopeCycleCounter
