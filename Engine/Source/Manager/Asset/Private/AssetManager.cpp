@@ -11,6 +11,7 @@
 #include "Manager/Asset/Public/ObjManager.h"
 #include "Utility/Public/MeshSimplifier.h"
 #include "Utility/Public/ObjExporter.h"
+#include "Utility/Public/StaticMeshSerializer.h"
 
 IMPLEMENT_SINGLETON_CLASS_BASE(UAssetManager)
 
@@ -174,7 +175,12 @@ void UAssetManager::LoadAllObjStaticMesh()
 			{
 				// .generic_string()을 사용하여 OS에 상관없이 '/' 구분자를 사용하는 경로를 바로 얻습니다.
 				FString PathString = Entry.path().generic_string();
-
+			
+				if (PathString.find("_lod_") != FString::npos)
+				{
+					continue;
+				}
+			
 				// 찾은 파일 경로를 FName으로 변환하여 ObjList에 추가합니다.
 				ObjList.push_back(FName(PathString));
 			}
@@ -197,68 +203,53 @@ void UAssetManager::LoadAllObjStaticMesh()
 		{
 			//UE_LOG("  -> Loaded UStaticMesh asset with path: %s (Addr: 0x%p)", LoadedMesh->GetAssetPathFileName().ToString().c_str(), (void*)LoadedMesh);
 
-			// 1. Generate LOD data using MeshSimplifier
+			// 1. Try to load LODs from cache or generate them
 			FStaticMesh* BaseMesh = LoadedMesh->GetLOD(0);
 			if (BaseMesh && BaseMesh->Indices.size() > 200) // Don't simplify very small meshes
 			{
-				UE_LOG("Generating LODs for %s", ObjPath.ToString().c_str());
+				std::filesystem::path OriginalPath(ObjPath.ToString());
+				FString BaseName = OriginalPath.stem().string();
+				std::filesystem::path ParentPath = OriginalPath.parent_path();
 
-				// LOD 파일 경로 생성 (Data/LOD 폴더에서 미리 만들어진 LOD 파일들 사용)
-				std::filesystem::path MeshPath(ObjPath.ToString());
-				FString BaseName = MeshPath.stem().string();
-				
-				// LOD1 (0.5f) 파일 로드
-				FString LOD1Path = "Data/LOD/" + BaseName + "_lod_050.obj";
-				if (std::filesystem::exists(LOD1Path))
+				// Handle LOD 1 (0.5f)
+				std::filesystem::path LOD1Path = ParentPath / (BaseName + "_lod_050.objbin");
+				FStaticMesh* LOD1 = nullptr;
+				if (std::filesystem::exists(LOD1Path) && std::filesystem::last_write_time(LOD1Path) > std::filesystem::last_write_time(OriginalPath))
 				{
-					UStaticMesh* LOD1StaticMesh = FObjManager::LoadObjStaticMesh(FName(LOD1Path), Config);
-					if (LOD1StaticMesh && LOD1StaticMesh->IsValid())
+					LOD1 = StaticMeshSerializer::LoadFStaticMeshFromBin(LOD1Path);
+				}
+				else
+				{
+					LOD1 = UMeshSimplifier::Simplify(BaseMesh, 0.5f);
+					if (LOD1)
 					{
-						FStaticMesh* LOD1 = LOD1StaticMesh->GetLOD(0);
-						if (LOD1) 
-						{
-							LoadedMesh->AddLOD(LOD1);
-							UE_LOG("  -> Loaded LOD1 from: %s", LOD1Path.c_str());
-						}
+						std::filesystem::path LOD1ObjPath = ParentPath / (BaseName + "_lod_050.obj");
+						FString MtlName = OriginalPath.stem().string() + ".mtl";
+						UObjExporter::ExportMesh(LOD1, LOD1ObjPath.string(), MtlName);
+						StaticMeshSerializer::SaveFStaticMeshToBin(LOD1, LOD1Path);
 					}
 				}
-				
-				// LOD2 (0.25f) 파일 로드
-				FString LOD2Path = "Data/LOD/" + BaseName + "_lod_025.obj";
-				if (std::filesystem::exists(LOD2Path))
+				if (LOD1) LoadedMesh->AddLOD(LOD1);
+
+				// Handle LOD 2 (0.25f)
+				std::filesystem::path LOD2Path = ParentPath / (BaseName + "_lod_025.objbin");
+				FStaticMesh* LOD2 = nullptr;
+				if (std::filesystem::exists(LOD2Path) && std::filesystem::last_write_time(LOD2Path) > std::filesystem::last_write_time(OriginalPath))
 				{
-					UStaticMesh* LOD2StaticMesh = FObjManager::LoadObjStaticMesh(FName(LOD2Path), Config);
-					if (LOD2StaticMesh && LOD2StaticMesh->IsValid())
+					LOD2 = StaticMeshSerializer::LoadFStaticMeshFromBin(LOD2Path);
+				}
+				else
+				{
+					LOD2 = UMeshSimplifier::Simplify(BaseMesh, 0.25f);
+					if (LOD2)
 					{
-						FStaticMesh* LOD2 = LOD2StaticMesh->GetLOD(0);
-						if (LOD2) 
-						{
-							LoadedMesh->AddLOD(LOD2);
-							UE_LOG("  -> Loaded LOD2 from: %s", LOD2Path.c_str());
-						}
+						std::filesystem::path LOD2ObjPath = ParentPath / (BaseName + "_lod_025.obj");
+						FString MtlName = OriginalPath.stem().string() + ".mtl";
+						UObjExporter::ExportMesh(LOD2, LOD2ObjPath.string(), MtlName);
+						StaticMeshSerializer::SaveFStaticMeshToBin(LOD2, LOD2Path);
 					}
 				}
-
-				// [DEBUG] Export LOD meshes for external inspection
-				// Set to true to enable LOD export for debugging
-				const bool bExportLODsForDebugging = true;
-				if (bExportLODsForDebugging)
-				{
-					// Create export directory
-					FString ExportDir = "LOD_Debug/";
-
-					// Get base filename without extension for naming
-					std::filesystem::path MeshPath(ObjPath.ToString());
-					FString BaseName = MeshPath.stem().string();
-					FString ExportBasePath = ExportDir + BaseName;
-
-					// Export all LOD levels
-					int32 ExportedLODs = UObjExporter::ExportAllLODs(LoadedMesh, ExportBasePath);
-					if (ExportedLODs > 0)
-					{
-						UE_LOG("  -> Exported %d LOD levels for debugging to: %s", ExportedLODs, ExportDir.c_str());
-					}
-				}
+				if (LOD2) LoadedMesh->AddLOD(LOD2);
 			}
 
             // 2. Create GPU buffers for all generated LOD levels

@@ -448,6 +448,9 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 		switch (primitive->GetPrimitiveType())
 		{
 		case EPrimitiveType::StaticMesh:
+        {
+            UStaticMeshComponent* MeshComponent = Cast<UStaticMeshComponent>(primitive);
+            if (MeshComponent)
             {
                 UStaticMeshComponent* MeshComponent = Cast<UStaticMeshComponent>(primitive);
                 if (MeshComponent)
@@ -461,15 +464,14 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
 					FVector CamerLocation = InCurrentCamera->GetLocation();
 					float DistSq = (CamerLocation - CompLocation).LengthSquared();
 
-					const TArray<float>& LodDistanceSq = MeshComponent->GetLODDistancesSquared();
-					int32 LodIndex = 0;
-					for (int32 i = LodDistanceSq.size() - 1; i >= 0; i--)
+				const TArray<float>& LodDistanceSq = MeshComponent->GetLODDistancesSquared();
+				int32 LodIndex = 0;
+				for (int32 i = LodDistanceSq.size() - 1; i >= 0; i--)
+				{
+					if (DistSq >= LodDistanceSq[i])
 					{
-						if (DistSq >= LodDistanceSq[i])
-						{
-							LodIndex = i;
-							break;
-						}
+						LodIndex = i;
+						break;
 					}
 					MeshComponent->SetCurrentLODIndex(LodIndex);*/
                     if (LodIndex >= 0 && LodIndex < 3)
@@ -477,9 +479,10 @@ void URenderer::RenderLevel(UCamera* InCurrentCamera)
                         lodCounts[LodIndex]++;
                     }
                 }
-			    RenderStaticMesh(MeshComponent, LoadedRasterizerState);
-			    break;
             }
+			RenderStaticMesh(MeshComponent, LoadedRasterizerState);
+			break;
+        }
 		default:
 			RenderPrimitiveDefault(primitive, LoadedRasterizerState);
 			break;
