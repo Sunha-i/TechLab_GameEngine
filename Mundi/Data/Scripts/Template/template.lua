@@ -1,18 +1,20 @@
 function BeginPlay()
     print("[BeginPlay] " .. Obj.UUID)
-    Obj:PrintLocation()
+    
+    --[[Obj:PrintLocation()]]--
 end
 
 function EndPlay()
     print("[EndPlay] " .. Obj.UUID)
-    Obj:PrintLocation()
+    --[[Obj:PrintLocation()]]--
 end
 
 function OnOverlap(OtherActor)
-    OtherActor:PrintLocation();
+    --[[Obj:PrintLocation()]]--
 end
 
 function Tick(dt)
     Obj.Location = Obj.Location + Obj.Velocity * dt
-    Obj:PrintLocation()
+    --[[Obj:PrintLocation()]]--
+    --[[print("[Tick] ")]]--
 end
