@@ -16,9 +16,7 @@ end
 function Tick(dt)
     Obj.Location = Obj.Location + Obj.Velocity * dt
  
-    print(Obj.Location)
-    print(Obj.Velocity)
-
+     
     if not Obj.bIsActive then
         return 
     end
