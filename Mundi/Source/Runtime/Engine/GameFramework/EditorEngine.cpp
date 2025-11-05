@@ -93,7 +93,7 @@ LRESULT CALLBACK UEditorEngine::WndProc(HWND hWnd, UINT message, WPARAM wParam, 
 
             UINT NewWidth = static_cast<UINT>(ClientWidth);
             UINT NewHeight = static_cast<UINT>(ClientHeight);
-            GEngine.RHIDevice.OnResize(NewWidth, NewHeight);
+            GEngine.GetRHIDevice()-> OnResize(NewWidth, NewHeight);
 
             // Save CLIENT AREA size (will be converted back to window size on load)
             EditorINI["WindowWidth"] = std::to_string(NewWidth);
