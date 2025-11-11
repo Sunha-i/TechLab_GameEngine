@@ -8,18 +8,18 @@
 #define CURRENT_CLASS_GENERATED_BODY \
 public: \
     using Super = AActor; \
-    using ThisClass_t = ASkinnedMeshActor; \
+    using ThisClass_t = ASkeletalMeshActor; \
     static UClass* StaticClass() \
     { \
-        static UClass Cls{ "ASkinnedMeshActor", AActor::StaticClass(), sizeof(ASkinnedMeshActor) }; \
+        static UClass Cls{ "ASkeletalMeshActor", AActor::StaticClass(), sizeof(ASkeletalMeshActor) }; \
         static bool bRegistered = (UClass::SignUpClass(&Cls), true); \
         return &Cls; \
     } \
-    virtual UClass* GetClass() const override { return ASkinnedMeshActor::StaticClass(); } \
-    ASkinnedMeshActor(const ASkinnedMeshActor&) = default; \
-    ASkinnedMeshActor* Duplicate() const override \
+    virtual UClass* GetClass() const override { return ASkeletalMeshActor::StaticClass(); } \
+    ASkeletalMeshActor(const ASkeletalMeshActor&) = default; \
+    ASkeletalMeshActor* Duplicate() const override \
     { \
-        ASkinnedMeshActor* NewObject = ObjectFactory::DuplicateObject<ASkinnedMeshActor>(this); \
+        ASkeletalMeshActor* NewObject = ObjectFactory::DuplicateObject<ASkeletalMeshActor>(this); \
         NewObject->DuplicateSubObjects(); \
         NewObject->PostDuplicate(); \
         return NewObject; \
