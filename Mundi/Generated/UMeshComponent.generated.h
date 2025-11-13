@@ -5,6 +5,7 @@
 
 // Macro expansion for GENERATED_REFLECTION_BODY()
 // This file must be included BEFORE the class definition
+// Abstract class - cannot be instantiated
 #define CURRENT_CLASS_GENERATED_BODY \
 public: \
     using Super = UPrimitiveComponent; \
@@ -17,13 +18,7 @@ public: \
     } \
     virtual UClass* GetClass() const override { return UMeshComponent::StaticClass(); } \
     UMeshComponent(const UMeshComponent&) = default; \
-    UMeshComponent* Duplicate() const override \
-    { \
-        UMeshComponent* NewObject = ObjectFactory::DuplicateObject<UMeshComponent>(this); \
-        NewObject->DuplicateSubObjects(); \
-        NewObject->PostDuplicate(); \
-        return NewObject; \
-    } \
+    UMeshComponent* Duplicate() const override = 0; \
 private: \
     static void StaticRegisterProperties(); \
     static const bool bPropertiesRegistered; \
