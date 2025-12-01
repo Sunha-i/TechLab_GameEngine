@@ -28,8 +28,12 @@ cbuffer ViewProjBuffer : register(b1)
 
 cbuffer DepthOfFieldCB : register(b2)
 {
-    
+    float FocusDistance;
+    float FocusRange;
+    float COCSize;
+    float padding;
 }
+
 
 cbuffer ViewportConstants : register(b10)
 {
@@ -63,5 +67,9 @@ float4 mainPS(PS_INPUT input) : SV_Target
     float3 FarColor = g_FarBlurTex.Sample(g_LinearClampSample, uv);
     
     float3 FinalColor = SceneColor * Origin + NearColor * COC.r + FarColor * COC.g;
+    //return float4(SceneColor, 1);
+    //return float4(FarColor, 1);
+    //return float4(NearColor, 1);
+    //return float4(COC.rg,0, 1);
     return float4(FinalColor, 1);
 }
