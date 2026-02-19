@@ -1,4 +1,4 @@
 # Auto detect text files and perform LF normalization
 * text=auto
-Mundi/ThirdParty/lib/FBXSDK/debug/libfbxsdk-md.lib filter=lfs diff=lfs merge=lfs -text
 Mundi/ThirdParty/lib/FBXSDK/release/libfbxsdk-md.lib filter=lfs diff=lfs merge=lfs -text
+Mundi/ThirdParty/lib/FBXSDK/debug/libfbxsdk-md.lib filter=lfs diff=lfs merge=lfs -text
