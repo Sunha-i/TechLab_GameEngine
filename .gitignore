@@ -18,7 +18,7 @@
 # Compiled Dynamic libraries
 *.so
 *.dylib
-*.dll
+# *.dll
 
 # Fortran module files
 *.mod
@@ -453,7 +453,7 @@ GEMINI.md
 
 # ThirdParty
 !/Mundi/ThirdParty/include/**
-/Mundi/ThirdParty/lib/**
+# /Mundi/ThirdParty/lib/**
 
 # BuildTools
 # Python 캐시와 임시 파일 제외
